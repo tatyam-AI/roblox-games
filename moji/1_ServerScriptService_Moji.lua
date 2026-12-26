@@ -2649,7 +2649,11 @@ task.spawn(function()
 			.. tostring(data))
 		return
 	end
+	-- 1文字の生成失敗で全文字を板文字にしない。
+	-- 失敗した文字だけ後でもう一度試し、それでもダメなら
+	-- その文字だけ板文字にする。
 	local made = 0
+	local failedGlyphs = {}
 	for codepoint, glyph in pairs(data) do
 		local success, part = pcall(buildGlyphTemplate, glyph)
 		if success and part then
@@ -2658,14 +2662,30 @@ task.spawn(function()
 			}
 			made = made + (1)
 		else
-			glyphMeshFailed = true
 			glyphMeshError = tostring(part)
-			warn("[文字を盗め] 立体文字の生成に失敗。"
-				.. "板文字で表示します: " .. tostring(part))
-			break
+			warn("[文字を盗め] 立体文字の生成に失敗（後で再試行）: "
+				.. utf8.char(codepoint) .. " " .. tostring(part))
+			table.insert(failedGlyphs, { codepoint, glyph })
 		end
 	end
-	if glyphMeshFailed then
+	for _, entry in ipairs(failedGlyphs) do
+		local codepoint, glyph = entry[1], entry[2]
+		task.wait(0.5)
+		local success, part = pcall(buildGlyphTemplate, glyph)
+		if success and part then
+			glyphTemplates[codepoint] = {
+				part = part, width = glyph.width, height = glyph.height,
+			}
+			made = made + (1)
+		else
+			glyphMeshError = tostring(part)
+			warn("[文字を盗め] 立体文字の再生成にも失敗。"
+				.. "この文字だけ板文字で表示します: "
+				.. utf8.char(codepoint) .. " " .. tostring(part))
+		end
+	end
+	if made == 0 then
+		glyphMeshFailed = true
 		for _, player in ipairs(Players:GetPlayers()) do
 			announce(player, "⚠ 立体文字の生成に失敗（板文字で表示中）: "
 				.. string.sub(tostring(glyphMeshError), 1, 120))
@@ -2681,9 +2701,7 @@ task.spawn(function()
 end)
 
 local function makeMeshBody(slot, char, color, glow, sizeTier)
-	if glyphMeshFailed then
-		return nil
-	end
+	-- テンプレートがある文字は立体で出す（生成失敗した文字だけ板へ）
 	local glyphs = {}
 	for _, codepoint in utf8.codes(char) do
 		local template = glyphTemplates[codepoint]
@@ -2768,6 +2786,17 @@ upgradeBoardBodies = function()
 		end
 	end
 end
+
+-- 生成前に置かれた板文字が残っていたら、定期的に立体へ置き換える
+-- （生成完了のタイミングを逃した場合の保険）
+task.spawn(function()
+	while true do
+		task.wait(5)
+		if glyphMeshReady then
+			upgradeBoardBodies()
+		end
+	end
+end)
 
 -- 組み合わせ結果などをスロットに直接置く
 function placeChar(base, slot, char, reading, baseIncome, color, glow, sizeTier)

@@ -26,6 +26,7 @@ local openGateRemote = remotes:WaitForChild("OpenGate")
 local gui = Instance.new("ScreenGui")
 gui.Name = "MojiGui"
 gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true -- スマホ横画面で上部バー分だけパネルが潰れるのを防ぐ
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local function addCorner(instance, radius)
@@ -49,8 +50,8 @@ local function makeDisplay(position, text)
 	return label
 end
 
-local moneyLabel = makeDisplay(UDim2.new(0, 10, 0, 10), "💰 0")
-local speedLabel = makeDisplay(UDim2.new(0, 10, 0, 70), "🏃 速さ 16")
+local moneyLabel = makeDisplay(UDim2.new(0, 10, 0, 64), "💰 0")
+local speedLabel = makeDisplay(UDim2.new(0, 10, 0, 124), "🏃 速さ 16")
 
 local function updateHud()
 	moneyLabel.Text = "💰 " .. money.Value
@@ -63,7 +64,7 @@ updateHud()
 -- アナウンス（画面の上に出るお知らせ）
 local announceLabel = Instance.new("TextLabel")
 announceLabel.Size = UDim2.new(0.8, 0, 0, 54)
-announceLabel.Position = UDim2.new(0.1, 0, 0, 12)
+announceLabel.Position = UDim2.new(0.1, 0, 0, 64)
 announceLabel.BackgroundColor3 = Color3.fromRGB(40, 40, 70)
 announceLabel.BackgroundTransparency = 0.15
 announceLabel.TextColor3 = Color3.fromRGB(255, 245, 180)
@@ -217,7 +218,7 @@ end
 local benchPanel = makePanel("🧪 組み合わせ台")
 local benchInfo = Instance.new("TextLabel")
 benchInfo.Size = UDim2.new(1, -32, 0, 28)
-benchInfo.Position = UDim2.new(0, 16, 0, 52)
+benchInfo.Position = UDim2.new(0, 16, 0, 46)
 benchInfo.BackgroundTransparency = 1
 benchInfo.Font = Enum.Font.SourceSansBold
 benchInfo.TextSize = 19
@@ -227,8 +228,8 @@ benchInfo.Text = "2〜4個でためす／2個で合体／1個で売る・捨て�
 benchInfo.Parent = benchPanel
 
 local slotFrame = Instance.new("ScrollingFrame")
-slotFrame.Size = UDim2.new(1, -32, 1, -278)
-slotFrame.Position = UDim2.new(0, 16, 0, 82)
+slotFrame.Size = UDim2.new(1, -32, 1, -224)
+slotFrame.Position = UDim2.new(0, 16, 0, 74)
 slotFrame.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
 slotFrame.BorderSizePixel = 0
 slotFrame.Parent = benchPanel
@@ -241,7 +242,7 @@ setupScroll(slotFrame, slotLayout)
 
 local selectedLabel = Instance.new("TextLabel")
 selectedLabel.Size = UDim2.new(1, -32, 0, 32)
-selectedLabel.Position = UDim2.new(0, 16, 1, -188)
+selectedLabel.Position = UDim2.new(0, 16, 1, -146)
 selectedLabel.BackgroundTransparency = 1
 selectedLabel.Font = Enum.Font.SourceSansBold
 selectedLabel.TextSize = 24
@@ -250,8 +251,8 @@ selectedLabel.Text = "選んだ文字：なし"
 selectedLabel.Parent = benchPanel
 
 local resultLabel = Instance.new("TextLabel")
-resultLabel.Size = UDim2.new(1, -32, 0, 36)
-resultLabel.Position = UDim2.new(0, 16, 1, -154)
+resultLabel.Size = UDim2.new(1, -32, 0, 28)
+resultLabel.Position = UDim2.new(0, 16, 1, -116)
 resultLabel.BackgroundTransparency = 1
 resultLabel.Font = Enum.Font.SourceSansBold
 resultLabel.TextSize = 21
@@ -366,8 +367,8 @@ local function refreshBench()
 	refreshSelection()
 end
 
-local tryButton = makeButton(benchPanel, UDim2.new(0.30, 0, 0, 48),
-	UDim2.new(0.03, 0, 1, -112), "🧪 ためす！",
+local tryButton = makeButton(benchPanel, UDim2.new(0.30, 0, 0, 40),
+	UDim2.new(0.03, 0, 1, -84), "🧪 ためす！",
 	Color3.fromRGB(90, 180, 90))
 tryButton.MouseButton1Click:Connect(function()
 	if #selected < 2 then
@@ -386,8 +387,8 @@ tryButton.MouseButton1Click:Connect(function()
 	resultLabel.Text = message
 end)
 
-local fuseButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 48),
-	UDim2.new(0.35, 0, 1, -112), "✨ 合体",
+local fuseButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 40),
+	UDim2.new(0.35, 0, 1, -84), "✨ 合体",
 	Color3.fromRGB(200, 120, 220))
 fuseButton.MouseButton1Click:Connect(function()
 	if #selected ~= 2 then
@@ -440,22 +441,22 @@ local function sellOrDiscard(mode)
 	resultLabel.Text = message
 end
 
-local sellButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 48),
-	UDim2.new(0.57, 0, 1, -112), "💰 売る",
+local sellButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 40),
+	UDim2.new(0.57, 0, 1, -84), "💰 売る",
 	Color3.fromRGB(230, 160, 60))
 sellButton.MouseButton1Click:Connect(function()
 	sellOrDiscard("sell")
 end)
 
-local discardButton = makeButton(benchPanel, UDim2.new(0.18, 0, 0, 48),
-	UDim2.new(0.79, 0, 1, -112), "捨てる",
+local discardButton = makeButton(benchPanel, UDim2.new(0.18, 0, 0, 40),
+	UDim2.new(0.79, 0, 1, -84), "捨てる",
 	Color3.fromRGB(170, 120, 120))
 discardButton.MouseButton1Click:Connect(function()
 	sellOrDiscard("discard")
 end)
 
-local clearButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 48),
-	UDim2.new(0.03, 0, 1, -58), "選びなおす",
+local clearButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 40),
+	UDim2.new(0.03, 0, 1, -42), "選びなおす",
 	Color3.fromRGB(160, 160, 170))
 clearButton.MouseButton1Click:Connect(function()
 	selected = {}
@@ -469,6 +470,17 @@ local function openBench()
 	refreshBench()
 end
 openBenchRemote.OnClientEvent:Connect(openBench)
+
+-- 台を開いたまま卵が孵化しても文字が出てくるよう、
+-- 選択していない間は定期的にリストを更新する
+task.spawn(function()
+	while true do
+		task.wait(2)
+		if benchPanel.Visible and #selected == 0 then
+			refreshBench()
+		end
+	end
+end)
 
 -- ===== 図鑑パネル =====
 local zukanPanel, zukanTitle = makePanel("📖 組み合わせ図鑑")
@@ -549,8 +561,8 @@ local function openZukan()
 end
 
 -- 組み合わせ台パネルから図鑑を開くボタン
-local benchZukanButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 48),
-	UDim2.new(0.51, 0, 1, -58), "📖 図鑑",
+local benchZukanButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 40),
+	UDim2.new(0.51, 0, 1, -42), "📖 図鑑",
 	Color3.fromRGB(90, 140, 220))
 benchZukanButton.MouseButton1Click:Connect(openZukan)
 
