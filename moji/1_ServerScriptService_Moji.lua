@@ -1,4 +1,5 @@
--- 文字を盗め！ v5（サーバー側）
+-- 文字を盗め！ v6（サーバー側）
+-- v6の新要素: セーブ機能（DataStore）
 -- 置き場所: ServerScriptService に Script を作って、この中身を貼る
 -- フィールドの巣から卵を盗んで、追ってくる守り手から逃げ切ろう。
 -- v5の新要素: 全文字が本物の立体文字（失敗時は板文字に戻る）
@@ -11,6 +12,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local DataStoreService = game:GetService("DataStoreService")
 
 -- ===== 設定 =====
 local HATCH_TIME = 5        -- 孵化にかかる時間（秒）
@@ -3613,6 +3615,184 @@ task.spawn(function()
 	end
 end)
 
+
+-- ===== セーブ（DataStore）=====
+-- お金・鍛えた速さ・集めた文字・図鑑・お店レベルを保存する。
+-- 合言葉の門は図鑑の発見状況から決まるので、発見を保存すれば門も戻る。
+-- 読み込みに失敗したときは初期状態で遊べるが、既存データを
+-- 上書きしないよう、そのセッションでは保存しない。
+local saveStore = nil
+do
+	local ok, store = pcall(function()
+		return DataStoreService:GetDataStore("MojiSaveV1")
+	end)
+	if ok then
+		saveStore = store
+	else
+		warn("[文字を盗め] DataStoreを開けませんでした: " .. tostring(store))
+	end
+end
+
+local function serializePlayer(player)
+	local state = playerState[player]
+	local baseIndex = playerBase[player]
+	if not state or not baseIndex then
+		return nil
+	end
+	local money = getMoney(player)
+	local discoveredIds = {}
+	for id in pairs(state.discovered) do
+		table.insert(discoveredIds, id)
+	end
+	local chars = {}
+	for _, slot in ipairs(bases[baseIndex].slots) do
+		local pet = slot.pet
+		if pet and pet.hatched and pet.char then
+			local color = pet.color or Color3.fromRGB(255, 255, 255)
+			table.insert(chars, {
+				char = pet.char, reading = pet.reading,
+				baseIncome = pet.baseIncome or pet.income,
+				sizeTier = pet.sizeTier or 1,
+				r = math.floor(color.R * 255 + 0.5),
+				g = math.floor(color.G * 255 + 0.5),
+				b = math.floor(color.B * 255 + 0.5),
+				glow = pet.glow or false,
+			})
+		end
+	end
+	return {
+		version = 1,
+		money = money and money.Value or 0,
+		training = state.training,
+		shoe = state.shoe, machine = state.machine,
+		expand = state.expand, omamori = state.omamori,
+		discovered = discoveredIds,
+		chars = chars,
+	}
+end
+
+local function savePlayer(player)
+	local state = playerState[player]
+	if not saveStore or not state or not state.dataLoaded then
+		return -- 読み込み失敗時は既存データを上書きしない
+	end
+	local data = serializePlayer(player)
+	if not data then
+		return
+	end
+	local ok, err = pcall(function()
+		saveStore:SetAsync("player_" .. player.UserId, data)
+	end)
+	if not ok then
+		warn("[文字を盗め] セーブに失敗: " .. player.Name
+			.. " " .. tostring(err))
+	end
+end
+
+local function loadPlayerData(player)
+	local state = playerState[player]
+	if not state then
+		return
+	end
+	if not saveStore then
+		state.dataLoaded = false
+		return
+	end
+	local ok, data = pcall(function()
+		return saveStore:GetAsync("player_" .. player.UserId)
+	end)
+	if not ok then
+		warn("[文字を盗め] セーブデータの読み込みに失敗。"
+			.. "初期状態で開始し、このセッションでは保存しません: "
+			.. player.Name .. " " .. tostring(data))
+		state.dataLoaded = false
+		return
+	end
+	state.dataLoaded = true
+	if type(data) ~= "table" then
+		return -- 新規プレイヤー
+	end
+	-- 値を安全な範囲に収めて復元する
+	local function clampInt(value, minValue, maxValue, fallback)
+		if type(value) ~= "number" then
+			return fallback
+		end
+		return math.clamp(math.floor(value), minValue, maxValue)
+	end
+	state.training = clampInt(data.training, 0, 100000, 0)
+	state.shoe = clampInt(data.shoe, 0, 100, 0)
+	state.machine = clampInt(data.machine, 1, #MACHINE_MULT, 1)
+	state.expand = clampInt(data.expand, 0, #EXPAND_SLOTS - 1, 0)
+	state.omamori = clampInt(data.omamori, 0, #OMAMORI_PRICES, 0)
+	if type(data.discovered) == "table" then
+		for _, id in ipairs(data.discovered) do
+			if type(id) == "number" and not state.discovered[id] then
+				state.discovered[id] = true
+				state.discoveredCount = state.discoveredCount + 1
+			end
+		end
+	end
+	local money = getMoney(player)
+	if money and type(data.money) == "number" then
+		money.Value = math.max(0, math.floor(data.money))
+	end
+	local leaderstats = player:FindFirstChild("leaderstats")
+	local found = leaderstats and leaderstats:FindFirstChild("発見")
+	if found then
+		found.Value = state.discoveredCount
+	end
+	local baseIndex = playerBase[player]
+	if baseIndex then
+		local base = bases[baseIndex]
+		applyExpansionVisual(base, state.expand)
+		updateMachineLabels(base)
+		if type(data.chars) == "table" then
+			for _, saved in ipairs(data.chars) do
+				if type(saved) == "table"
+					and type(saved.char) == "string" then
+					for _, slot in ipairs(base.slots) do
+						if slot.active and not slot.pet then
+							placeChar(base, slot, saved.char,
+								saved.reading or "",
+								math.max(1, math.floor(
+									tonumber(saved.baseIncome) or 1)),
+								Color3.fromRGB(
+									clampInt(saved.r, 0, 255, 255),
+									clampInt(saved.g, 0, 255, 255),
+									clampInt(saved.b, 0, 255, 255)),
+								saved.glow == true,
+								clampInt(saved.sizeTier, 1,
+									#SIZE_TIERS, 1))
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+	applySpeed(player)
+	print("[文字を盗め] セーブデータを復元: " .. player.Name
+		.. " 文字" .. (type(data.chars) == "table" and #data.chars or 0)
+		.. "個 図鑑" .. state.discoveredCount)
+end
+
+-- 定期セーブ（2分ごと）
+task.spawn(function()
+	while true do
+		task.wait(120)
+		for _, player in ipairs(Players:GetPlayers()) do
+			task.spawn(savePlayer, player)
+		end
+	end
+end)
+
+-- サーバー終了時にも保存する
+game:BindToClose(function()
+	for _, player in ipairs(Players:GetPlayers()) do
+		savePlayer(player)
+	end
+end)
+
 -- ===== プレイヤーが入る・出る =====
 Players.PlayerAdded:Connect(function(player)
 	task.delay(3, function()
@@ -3626,7 +3806,7 @@ Players.PlayerAdded:Connect(function(player)
 		omamori = 0, pity = 0, pendingEggs = {},
 		discovered = {}, discoveredCount = 0,
 		onTreadmill = false, inRiver = false, popupAcc = 0, prevX = nil,
-		runTrack = nil, runCharacter = nil,
+		runTrack = nil, runCharacter = nil, dataLoaded = false,
 	}
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
@@ -3652,6 +3832,9 @@ Players.PlayerAdded:Connect(function(player)
 			break
 		end
 	end
+
+	-- セーブデータを読み込んで復元する（失敗しても遊べる）
+	task.spawn(loadPlayerData, player)
 
 	player.CharacterAdded:Connect(function(character)
 		local state = playerState[player]
@@ -3683,6 +3866,7 @@ Players.PlayerAdded:Connect(function(player)
 end)
 
 Players.PlayerRemoving:Connect(function(player)
+	savePlayer(player)
 	endCarry(player, false)
 	local baseIndex = playerBase[player]
 	if baseIndex then
