@@ -76,6 +76,30 @@ local function rollSizeTier()
 	return 1
 end
 
+-- 生まれる文字の色（孵化・組み合わせ・合体のたびにランダム。カラフルな明るい色）
+-- 決まった色は pet.color に入り、セーブ・あげる・こうかんでもそのまま残る
+local CHAR_COLORS = {
+	Color3.fromRGB(255, 105, 120), -- 赤ピンク
+	Color3.fromRGB(255, 145, 90),  -- オレンジ
+	Color3.fromRGB(255, 195, 70),  -- 山吹
+	Color3.fromRGB(250, 225, 90),  -- 黄色
+	Color3.fromRGB(175, 230, 90),  -- 黄緑
+	Color3.fromRGB(95, 220, 130),  -- 緑
+	Color3.fromRGB(80, 225, 190),  -- ミント
+	Color3.fromRGB(80, 210, 235),  -- 水色
+	Color3.fromRGB(95, 165, 255),  -- 青
+	Color3.fromRGB(135, 130, 255), -- 青紫
+	Color3.fromRGB(185, 120, 255), -- 紫
+	Color3.fromRGB(240, 120, 235), -- マゼンタ
+	Color3.fromRGB(255, 140, 200), -- ピンク
+	Color3.fromRGB(255, 160, 160), -- 薄紅
+	Color3.fromRGB(160, 235, 215), -- 薄ミント
+	Color3.fromRGB(165, 205, 255), -- 薄青
+}
+local function rollCharColor()
+	return CHAR_COLORS[math.random(1, #CHAR_COLORS)]
+end
+
 -- エリア設定（距離、守り手の速さ、毎秒のお金、色、巣のグループ）
 -- 巣ごとに「出る文字のグループ」を分けて、狙って集めやすくしている
 local function chars(list, reading)
@@ -628,6 +652,73 @@ local function makeLabel(parent, text, offsetY, textSize)
 	label.Text = text
 	label.Parent = gui
 	return label
+end
+
+-- 文字の上の金額表示は控えめに（固まると醜いので、小さく・半透明・近づいたときだけ）
+local function makeIncomeLabel(parent, income, offsetY)
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.new(0, 140, 0, 36)
+	gui.StudsOffset = Vector3.new(0, offsetY, 0)
+	gui.AlwaysOnTop = false
+	gui.MaxDistance = 45 -- 近づいたときだけ見える
+	gui.Parent = parent
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 1, 0)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.SourceSansBold
+	label.TextSize = 15
+	label.TextColor3 = Color3.fromRGB(255, 240, 150)
+	label.TextTransparency = 0.25
+	label.TextStrokeTransparency = 0.6
+	label.Text = "💰" .. income .. "/秒"
+	label.Parent = gui
+	return label
+end
+
+-- お店のおじさんの吹き出し（白い角丸＋しっぽ、黒文字）
+local function makeSpeechBubble(parent, offsetY)
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.new(0, 330, 0, 118)
+	gui.StudsOffset = Vector3.new(0, offsetY, 0)
+	gui.AlwaysOnTop = true
+	gui.MaxDistance = 70
+	gui.Enabled = false
+	gui.Parent = parent
+	-- しっぽ（45度回した四角を吹き出しの下に置く）
+	local tail = Instance.new("Frame")
+	tail.Size = UDim2.new(0, 22, 0, 22)
+	tail.Position = UDim2.new(0.5, -11, 1, -24)
+	tail.Rotation = 45
+	tail.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	tail.BorderSizePixel = 0
+	tail.ZIndex = 1
+	tail.Parent = gui
+	local bubble = Instance.new("Frame")
+	bubble.Size = UDim2.new(1, 0, 1, -14)
+	bubble.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	bubble.BorderSizePixel = 0
+	bubble.ZIndex = 2
+	bubble.Parent = gui
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 18)
+	corner.Parent = bubble
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(0, 16)
+	padding.PaddingRight = UDim.new(0, 16)
+	padding.PaddingTop = UDim.new(0, 10)
+	padding.PaddingBottom = UDim.new(0, 10)
+	padding.Parent = bubble
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.new(1, 0, 1, 0)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.SourceSansBold
+	label.TextSize = 19
+	label.TextColor3 = Color3.fromRGB(30, 30, 30)
+	label.TextWrapped = true
+	label.Text = ""
+	label.ZIndex = 3
+	label.Parent = bubble
+	return gui, label
 end
 
 local world = Instance.new("Folder")
@@ -5384,11 +5475,8 @@ upgradeBoardBodies = function()
 					end
 					if anchor then
 						local tier = SIZE_TIERS[pet.sizeTier or 1]
-						local incomeLabel = makeLabel(anchor,
-							"💰" .. pet.income .. "/秒",
-							3.4 * tier.scale, 20)
-						incomeLabel.TextColor3 =
-							Color3.fromRGB(255, 240, 150)
+						makeIncomeLabel(anchor, pet.income,
+							3.1 * tier.scale)
 					end
 				end
 			end
@@ -5419,9 +5507,7 @@ function placeChar(base, slot, char, reading, baseIncome, color, glow, sizeTier)
 		anchor = body.PrimaryPart or body:FindFirstChildWhichIsA("BasePart")
 	end
 	if anchor then
-		local incomeLabel = makeLabel(anchor, "💰" .. income .. "/秒",
-			3.4 * tier.scale, 20)
-		incomeLabel.TextColor3 = Color3.fromRGB(255, 240, 150)
+		makeIncomeLabel(anchor, income, 3.1 * tier.scale)
 	end
 	slot.pet = {
 		char = char, reading = reading, income = income,
@@ -5478,20 +5564,21 @@ function placeKanji(player, source, kanji)
 		return
 	end
 
-	-- まず卵の姿で置く
+	-- まず卵の姿で置く（色はこの時点でランダムに決まり、孵化後も同じ色）
 	local sizeTier = rollSizeTier()
+	local bornColor = rollCharColor()
 	local eggScale = 0.9 + sizeTier * 0.18
 	local egg = Instance.new("Part")
 	egg.Name = "Egg"
 	egg.Shape = Enum.PartType.Ball
 	egg.Size = Vector3.new(3.5 * eggScale, 4.5 * eggScale, 3.5 * eggScale)
-	egg.Color = source.color
+	egg.Color = bornColor
 	egg.Anchored = true
 	egg.CanCollide = false
 	egg.Position = slot.pad.Position + Vector3.new(0, 2.5 * eggScale, 0)
 	egg.Parent = world
 	slot.pet = { char = nil, income = 0, eggPart = egg, hatched = false,
-		sizeTier = sizeTier }
+		sizeTier = sizeTier, color = bornColor }
 	announce(player, "🥚 逃げ切った！卵が孵化するよ")
 
 	task.delay(HATCH_TIME, function()
@@ -5500,7 +5587,7 @@ function placeKanji(player, source, kanji)
 		end
 		egg:Destroy()
 		local pet = placeChar(base, slot, kanji[1], kanji[2], source.income,
-			source.color, false, slot.pet.sizeTier)
+			bornColor, false, slot.pet.sizeTier)
 		if pet.sizeTier &gt;= 3 then
 			announce(player, "✨ " .. pet.sizeName .. "な「" .. pet.char
 				.. "」が生まれた！💰" .. pet.income .. "/秒")
@@ -5694,7 +5781,7 @@ tryCombineRemote.OnServerInvoke = function(player, selectedIndices)
 		end
 	end
 	placeChar(base, targetSlot, entry.result, entry.reading, entry.income,
-		COMBO_COLORS[entry.kind], entry.kind == 4)
+		rollCharColor(), entry.kind == 4)
 
 	local pet = targetSlot.pet
 	local isNew, bonus = registerDiscovery(player, entry)
@@ -5820,7 +5907,7 @@ fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
 	elseif entry then
 		resultChar, resultReading, resultIncome =
 			entry.result, entry.reading, entry.income
-		color, glow = COMBO_COLORS[entry.kind], entry.kind == 4
+		color, glow = rollCharColor(), entry.kind == 4
 		isNew, bonus = registerDiscovery(player, entry)
 	else
 		-- 外れても必ず生まれる。素材の格に応じた結果を抽選する
@@ -5854,7 +5941,7 @@ fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
 		resultChar, resultReading = picked.result, picked.reading
 		resultIncome = math.max(picked.income,
 			math.floor(materialIncome * 0.9))
-		color, glow = COMBO_COLORS[picked.kind], picked.kind == 4
+		color, glow = rollCharColor(), picked.kind == 4
 	end
 
 	local pet = placeChar(base, targetSlot, resultChar, resultReading,
@@ -6055,7 +6142,7 @@ buyItemRemote.OnServerInvoke = function(player, kind)
 end
 
 -- お店の建物（安全地帯の北のはし）と店員のおじさん
-local shopkeeperLabel
+local shopkeeperBubble, shopkeeperLabel
 do
 	local center = Vector3.new(-45, 0, 100)
 	local wallColor = Color3.fromRGB(245, 230, 200)
@@ -6106,8 +6193,7 @@ do
 	hat.Color = Color3.fromRGB(200, 90, 70)
 	hat.Anchored = true
 	hat.Parent = clerk
-	shopkeeperLabel = makeLabel(clerkBody, "", 6.5, 19)
-	shopkeeperLabel.TextColor3 = Color3.fromRGB(255, 248, 220)
+	shopkeeperBubble, shopkeeperLabel = makeSpeechBubble(clerkBody, 7.2)
 	local prompt = Instance.new("ProximityPrompt")
 	prompt.ActionText = "かいものする"
 	prompt.ObjectText = "おみせ"
@@ -6145,6 +6231,7 @@ task.spawn(function()
 		local line = CLERK_LINES[lineIndex]
 		if shopkeeperLabel then
 			shopkeeperLabel.Text = "「" .. line .. "」"
+			shopkeeperBubble.Enabled = true
 		end
 		-- お店の近くにいる人にだけ聞こえる
 		for _, player in ipairs(Players:GetPlayers()) do
@@ -6158,6 +6245,7 @@ task.spawn(function()
 		task.wait(12)
 		if shopkeeperLabel then
 			shopkeeperLabel.Text = ""
+			shopkeeperBubble.Enabled = false
 		end
 	end
 end)
