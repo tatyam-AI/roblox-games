@@ -5174,6 +5174,10 @@ MgAzADQAMgA0ADUAMgA1ADYAMgA2ADcAMgA3ADgAMgA4ADkAMgA5ADoAMgA6ADsAPAA9AD4APAA+AD8A
 AEIA
 ]]
 local glyphTemplates = {} -- コードポイント -&gt; {part, width, height}
+local glyphData = nil -- 復元済み輪郭データ（遅延生成用）
+local glyphFailedAt = {} -- コードポイント -&gt; 最後に失敗した時刻
+local glyphGenerating = {} -- 生成中の文字（同時生成の重複防止）
+local glyphFailAnnounced = false
 local glyphMeshFailed = false
 local glyphMeshReady = false
 local glyphMeshError = nil
@@ -5324,6 +5328,8 @@ local function buildGlyphTemplate(glyph)
 	return part
 end
 
+-- 遅延生成: 起動時に350文字全部作ると時間がかかり、保存予算も圧迫して
+-- 板文字のままになることがある。必要な文字だけその場で作ってキャッシュする。
 task.spawn(function()
 	local ok, data = pcall(decodeGlyphData)
 	if not ok then
@@ -5333,67 +5339,67 @@ task.spawn(function()
 			.. tostring(data))
 		return
 	end
-	-- 1文字の生成失敗で全文字を板文字にしない。
-	-- 失敗した文字だけ後でもう一度試し、それでもダメなら
-	-- その文字だけ板文字にする。
-	local made = 0
-	local failedGlyphs = {}
-	for codepoint, glyph in pairs(data) do
-		if made % 24 == 23 then
-			task.wait() -- 350文字の生成でサーバーを固めない
-		end
-		local success, part = pcall(buildGlyphTemplate, glyph)
-		if success and part then
-			glyphTemplates[codepoint] = {
-				part = part, width = glyph.width, height = glyph.height,
-			}
-			made = made + (1)
-		else
-			glyphMeshError = tostring(part)
-			warn("[文字を盗め] 立体文字の生成に失敗（後で再試行）: "
-				.. utf8.char(codepoint) .. " " .. tostring(part))
-			table.insert(failedGlyphs, { codepoint, glyph })
-		end
+	glyphData = data
+	glyphMeshReady = true
+	print("[文字を盗め] 立体文字データ準備OK（必要な文字だけ生成します）")
+	while not upgradeBoardBodies do
+		task.wait(0.1)
 	end
-	for _, entry in ipairs(failedGlyphs) do
-		local codepoint, glyph = entry[1], entry[2]
-		task.wait(0.5)
-		local success, part = pcall(buildGlyphTemplate, glyph)
-		if success and part then
-			glyphTemplates[codepoint] = {
-				part = part, width = glyph.width, height = glyph.height,
-			}
-			made = made + (1)
-		else
-			glyphMeshError = tostring(part)
-			warn("[文字を盗め] 立体文字の再生成にも失敗。"
-				.. "この文字だけ板文字で表示します: "
-				.. utf8.char(codepoint) .. " " .. tostring(part))
-		end
+	upgradeBoardBodies()
+end)
+
+local function ensureGlyphTemplate(codepoint)
+	local template = glyphTemplates[codepoint]
+	if template then
+		return template
 	end
-	if made == 0 then
-		glyphMeshFailed = true
+	if glyphMeshFailed or not glyphData then
+		return nil
+	end
+	local glyph = glyphData[codepoint]
+	if not glyph then
+		return nil
+	end
+	-- 失敗した文字は10秒あけて再試行（連打で固めない）
+	local failedAt = glyphFailedAt[codepoint]
+	if failedAt and os.clock() - failedAt &lt; 10 then
+		return nil
+	end
+	if glyphGenerating[codepoint] then
+		return nil -- 生成中。置き換えの保険で後から立体になる
+	end
+	glyphGenerating[codepoint] = true
+	local success, part = pcall(buildGlyphTemplate, glyph)
+	glyphGenerating[codepoint] = nil
+	if success and part then
+		template = {
+			part = part, width = glyph.width, height = glyph.height,
+		}
+		glyphTemplates[codepoint] = template
+		glyphFailedAt[codepoint] = nil
+		return template
+	end
+	glyphFailedAt[codepoint] = os.clock()
+	glyphMeshError = tostring(part)
+	warn("[文字を盗め] 立体文字の生成に失敗（10秒後に再試行）: "
+		.. utf8.char(codepoint) .. " " .. tostring(part))
+	if not glyphFailAnnounced then
+		glyphFailAnnounced = true
 		for _, player in ipairs(Players:GetPlayers()) do
 			announce(player, "⚠ 立体文字の生成に失敗（板文字で表示中）: "
-				.. string.sub(tostring(glyphMeshError), 1, 120))
+				.. string.sub(tostring(part), 1, 120))
 		end
-	else
-		glyphMeshReady = true
-		print("[文字を盗め] 立体文字テンプレート生成完了: " .. made .. "文字")
-		while not upgradeBoardBodies do
-			task.wait(0.1)
-		end
-		upgradeBoardBodies()
 	end
-end)
+	return nil
+end
 
 local function makeMeshBody(slot, char, color, glow, sizeTier)
 	-- テンプレートがある文字は立体で出す（生成失敗した文字だけ板へ）
 	local glyphs = {}
 	for _, codepoint in utf8.codes(char) do
-		local template = glyphTemplates[codepoint]
+		local template = ensureGlyphTemplate(codepoint)
 		if not template then
-			return nil -- 生成中、または未知の文字は板文字へ
+			return nil -- 生成失敗、または未知の文字は板文字へ（後で置き換え）
 		end
 		table.insert(glyphs, template)
 	end
