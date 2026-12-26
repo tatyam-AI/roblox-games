@@ -1,11 +1,11 @@
--- 文字を盗め！ v3（サーバー側）
+-- 文字を盗め！ v4（サーバー側）
 -- 置き場所: ServerScriptService に Script を作って、この中身を貼る
 -- フィールドの巣から卵を盗んで、追ってくる守り手から逃げ切ろう。
--- v3の新要素:
---  ・隠し卵（山の影・谷の中・木の上・廃屋の中）
---  ・卵の中身は分からない。ヒントは守り手の見た目だけ
---    （守り手の種類と中身のカテゴリが一貫して紐づいている）
---  ・買い物は安全地帯のお店で（台に乗る支払いは廃止）
+-- v4の新要素:
+--  ・ほしい文字が出やすくなる（お店のおまもり＋出ない期間の救済）
+--  ・文字を売る・捨てる、文字同士の合体（ごく低確率の大当たりあり）
+--  ・大きさ抽選（大きい文字は収入が多い）と立体っぽい文字
+-- v3の要素: 隠し卵、卵の中身は守り手の見た目がヒント、買い物はお店で
 -- 説明はなしで、やって覚える。ルールはあるけど隠しておく。
 
 local Players = game:GetService("Players")
@@ -28,6 +28,29 @@ local EXPAND_PRICES = { 1000, 4000, 15000 }               -- 基地を広げる
 local EXPAND_SLOTS = { 8, 12, 16, 24 }                    -- 広さごとのスロット数
 local MACHINE_PRICES = { 500, 2000, 8000, 30000 }         -- マシンLvアップ
 local MACHINE_MULT = { 1, 2, 3, 5, 8 }                    -- マシンLvごとの効率
+local OMAMORI_PRICES = { 300, 800, 2000, 5000, 12000 }    -- おまもり（ほしい文字が出やすく）
+local SELL_MULTIPLIER = 30                                -- 売値 = 収入の何倍か
+local FUSION_JACKPOT_RATE = 0.008                         -- 合体の大当たり確率（0.8%）
+
+-- 大きさ抽選（孵化・組み合わせ・合体で生まれる文字）
+-- 確率: ふつう78% / 大きい16% / 特大5% / 巨大1%
+local SIZE_TIERS = {
+	{ name = "ふつう", scale = 1, mult = 1 },
+	{ name = "大きい", scale = 1.35, mult = 2 },
+	{ name = "特大", scale = 1.7, mult = 4 },
+	{ name = "巨大", scale = 2.2, mult = 10 },
+}
+local function rollSizeTier()
+	local roll = math.random()
+	if roll < 0.01 then
+		return 4
+	elseif roll < 0.06 then
+		return 3
+	elseif roll < 0.22 then
+		return 2
+	end
+	return 1
+end
 
 -- エリア設定（距離、守り手の速さ、毎秒のお金、色、巣のグループ）
 -- 巣ごとに「出る文字のグループ」を分けて、狙って集めやすくしている
@@ -219,6 +242,8 @@ local function makeRemote(className, name)
 end
 local getBaseStateRemote = makeRemote("RemoteFunction", "GetBaseState")
 local tryCombineRemote = makeRemote("RemoteFunction", "TryCombine")
+local sellCharRemote = makeRemote("RemoteFunction", "SellChar")
+local fuseCharsRemote = makeRemote("RemoteFunction", "FuseChars")
 local getZukanRemote = makeRemote("RemoteFunction", "GetZukan")
 local openBenchRemote = makeRemote("RemoteEvent", "OpenBench")
 local getShopStateRemote = makeRemote("RemoteFunction", "GetShopState")
@@ -556,6 +581,8 @@ local SHOP_DEFS = {
 		desc = "置ける文字が増える" },
 	{ kind = "machine", icon = "🏃", name = "マシンLvアップ",
 		desc = "鍛える効率アップ" },
+	{ kind = "omamori", icon = "🧧", name = "おまもり",
+		desc = "ほしい文字が出やすくなる" },
 }
 
 local function shopPrice(kind, state)
@@ -569,6 +596,9 @@ local function shopPrice(kind, state)
 	elseif kind == "expand" then
 		local level = state and state.expand or 0
 		return EXPAND_PRICES[level + 1]
+	elseif kind == "omamori" then
+		local level = state and state.omamori or 0
+		return OMAMORI_PRICES[level + 1]
 	else
 		local level = state and state.machine or 1
 		return MACHINE_PRICES[level]
@@ -883,8 +913,7 @@ end
 
 local function spawnNestEgg(nest)
 	local def = nest.def
-	local kanji = def.kanji[math.random(1, #def.kanji)]
-	nest.kanji = kanji
+	nest.kanji = nil -- 中身は盗んだ人の「ほしい文字」で重み付けして決める
 	-- 卵の色と大きさでレア度だけ何となく分かる。中身は表示しない
 	local scale = def.eggScale or 1
 	if def.income >= 250 then
@@ -1306,6 +1335,107 @@ task.spawn(function()
 	end
 end)
 
+-- ===== ほしい文字が出やすくなる仕組み =====
+-- 未発見の組み合わせや次の合言葉に必要な素材で、まだ持っていない文字を
+-- 「ほしい文字」として、卵の中身決定で重み付けする。
+-- 守り手の種類＝中身カテゴリのルールは壊さず、カテゴリ内で優先する。
+-- ほしい文字が出ない期間（pity）が続くほど、少しずつ確率が上がる。
+local function neededChars(player)
+	local state = playerState[player]
+	local baseIndex = playerBase[player]
+	local needed, gateNeeded = {}, {}
+	if not state or not baseIndex then
+		return needed, gateNeeded
+	end
+	local owned = {}
+	for _, slot in ipairs(bases[baseIndex].slots) do
+		if slot.pet and slot.pet.hatched and slot.pet.char then
+			owned[slot.pet.char] = (owned[slot.pet.char] or 0) + 1
+		end
+	end
+	local function addMissing(entry, target)
+		-- 一番そろえやすいレシピの不足分だけをほしい文字にする
+		local bestMissing = nil
+		for _, recipe in ipairs(entry.recipes) do
+			local counts, missing = {}, {}
+			for _, char in ipairs(recipe) do
+				counts[char] = (counts[char] or 0) + 1
+			end
+			for char, count in pairs(counts) do
+				if (owned[char] or 0) < count then
+					table.insert(missing, char)
+				end
+			end
+			if not bestMissing or #missing < #bestMissing then
+				bestMissing = missing
+			end
+		end
+		for _, char in ipairs(bestMissing or {}) do
+			target[char] = true
+			needed[char] = true
+		end
+	end
+	for _, entry in ipairs(COMBOS) do
+		if not state.discovered[entry.id] then
+			addMissing(entry, needed)
+		end
+	end
+	-- 次の合言葉の素材は特に優先する
+	for _, gate in ipairs(GATES) do
+		if not gateUnlocked(player, gate) then
+			for _, entry in ipairs(COMBOS) do
+				if entry.result == gate.password then
+					addMissing(entry, gateNeeded)
+				end
+			end
+			break
+		end
+	end
+	return needed, gateNeeded
+end
+
+local function pickEggChar(player, candidates)
+	local state = playerState[player]
+	local needed, gateNeeded = neededChars(player)
+	local omamori = state and state.omamori or 0
+	local pity = state and state.pity or 0
+	local totalWeight, weights = 0, {}
+	for i, candidate in ipairs(candidates) do
+		local weight = 1
+		if needed[candidate[1]] then
+			weight = 3 + omamori * 2 + math.min(pity, 20) * 0.25
+			if gateNeeded[candidate[1]] then
+				weight = weight * 2
+			end
+		end
+		weights[i] = weight
+		totalWeight = totalWeight + weight
+	end
+	local roll = math.random() * totalWeight
+	local picked = candidates[#candidates]
+	for i, candidate in ipairs(candidates) do
+		roll = roll - weights[i]
+		if roll <= 0 then
+			picked = candidate
+			break
+		end
+	end
+	if state then
+		if needed[picked[1]] then
+			state.pity = 0
+		else
+			-- ほしい文字がこの巣にいるのに出なかったときだけ救済をためる
+			for _, candidate in ipairs(candidates) do
+				if needed[candidate[1]] then
+					state.pity = math.min(30, pity + 1)
+					break
+				end
+			end
+		end
+	end
+	return picked
+end
+
 -- ===== 盗む・運ぶ・逃げる =====
 local placeKanji -- 後で定義
 
@@ -1321,7 +1451,8 @@ function stealEgg(nest, player)
 
 	local egg = nest.eggPart
 	nest.eggPart = nil
-	carrying[player] = { source = nest.source, kanji = nest.kanji, eggPart = egg }
+	carrying[player] = { source = nest.source,
+		kanji = pickEggChar(player, nest.def.kanji), eggPart = egg }
 
 	-- 卵を頭の上にくっつける
 	egg.Anchored = false
@@ -1457,47 +1588,100 @@ task.spawn(function()
 end)
 
 -- ===== 文字キャラを基地に置く =====
-local function makeCharBody(slot, char, reading, income, color, glow)
-	local body = Instance.new("Part")
-	body.Name = "Kanji_" .. char
+local function makeCharBody(slot, char, reading, income, color, glow, sizeTier)
+	-- 板を3枚重ねて厚みと縁取りを出し、立体っぽく見せる
+	local tier = SIZE_TIERS[sizeTier or 1]
+	local scale = tier.scale
 	local charCount = utf8.len(char) or 1
-	body.Size = Vector3.new(math.min(9, 3 + charCount * 2), 6, 1)
-	body.Color = color
-	body.Anchored = true
-	body.CanCollide = false
-	body.Position = slot.pad.Position + Vector3.new(0, 3.5, 0)
-	body.Parent = world
-	if glow then
-		body.Material = Enum.Material.Neon
-		local light = Instance.new("PointLight")
-		light.Color = Color3.fromRGB(255, 220, 100)
-		light.Range = 16
-		light.Brightness = 2
-		light.Parent = body
+	local width = math.min(10, (3 + charCount * 2) * scale)
+	local height = 6 * scale
+	local center = slot.pad.Position + Vector3.new(0, height / 2 + 0.3, 0)
+	local model = Instance.new("Model")
+	model.Name = "Kanji_" .. char
+	model.Parent = world
+	local dark = Color3.new(color.R * 0.55, color.G * 0.55, color.B * 0.6)
+	local light = Color3.new(
+		math.min(1, color.R * 1.15 + 0.08),
+		math.min(1, color.G * 1.15 + 0.08),
+		math.min(1, color.B * 1.15 + 0.08))
+	local layers = {
+		{ size = Vector3.new(width + 0.7, height + 0.7, 0.5),
+			offset = -0.55, color = dark, face = Enum.NormalId.Back },
+		{ size = Vector3.new(width, height, 0.7),
+			offset = 0, color = color, face = nil },
+		{ size = Vector3.new(width - 0.5, height - 0.5, 0.5),
+			offset = 0.55, color = light, face = Enum.NormalId.Front },
+	}
+	for _, layer in ipairs(layers) do
+		local part = Instance.new("Part")
+		part.Name = "CharLayer"
+		part.Size = layer.size
+		part.Color = layer.color
+		part.Anchored = true
+		part.CanCollide = false
+		part.Position = center + Vector3.new(0, 0, layer.offset)
+		part.Parent = model
+		if glow then
+			part.Material = Enum.Material.Neon
+		end
+		if layer.face then
+			local surface = Instance.new("SurfaceGui")
+			surface.Face = layer.face
+			surface.Parent = part
+			local text = Instance.new("TextLabel")
+			text.Size = UDim2.new(1, 0, 1, 0)
+			text.BackgroundTransparency = 1
+			text.Font = Enum.Font.SourceSansBold
+			text.TextScaled = true
+			text.TextColor3 = Color3.fromRGB(40, 40, 60)
+			text.TextStrokeColor3 = Color3.fromRGB(255, 255, 255)
+			text.TextStrokeTransparency = 0.55
+			text.Text = char
+			text.Parent = surface
+		end
 	end
-	for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
-		local surface = Instance.new("SurfaceGui")
-		surface.Face = face
-		surface.Parent = body
-		local text = Instance.new("TextLabel")
-		text.Size = UDim2.new(1, 0, 1, 0)
-		text.BackgroundTransparency = 1
-		text.Font = Enum.Font.SourceSansBold
-		text.TextScaled = true
-		text.TextColor3 = Color3.fromRGB(40, 40, 60)
-		text.Text = char
-		text.Parent = surface
+	if glow or (sizeTier or 1) >= 3 then
+		local pointLight = Instance.new("PointLight")
+		pointLight.Color = Color3.fromRGB(255, 220, 100)
+		pointLight.Range = 16
+		pointLight.Brightness = 2
+		pointLight.Parent = model:GetChildren()[2]
 	end
-	return body
+	model.PrimaryPart = model:GetChildren()[2]
+	return model
 end
 
 -- 組み合わせ結果などをスロットに直接置く
-function placeChar(base, slot, char, reading, income, color, glow)
-	local body = makeCharBody(slot, char, reading, income, color, glow)
+function placeChar(base, slot, char, reading, baseIncome, color, glow, sizeTier)
+	sizeTier = sizeTier or rollSizeTier()
+	local tier = SIZE_TIERS[sizeTier]
+	local income = math.floor(baseIncome * tier.mult)
+	local body = makeCharBody(slot, char, reading, income, color, glow, sizeTier)
 	slot.pet = {
 		char = char, reading = reading, income = income,
+		baseIncome = baseIncome, sizeTier = sizeTier, sizeName = tier.name,
 		body = body, hatched = true,
 	}
+	return slot.pet
+end
+
+-- 枠が空いたら、一時置き場の卵を置く
+local function tryPlacePending(player)
+	local state = playerState[player]
+	if not state or not state.pendingEggs or #state.pendingEggs == 0 then
+		return
+	end
+	local baseIndex = playerBase[player]
+	if not baseIndex then
+		return
+	end
+	for _, slot in ipairs(bases[baseIndex].slots) do
+		if slot.active and not slot.pet then
+			local pending = table.remove(state.pendingEggs, 1)
+			placeKanji(player, pending.source, pending.kanji)
+			return
+		end
+	end
 end
 
 function placeKanji(player, source, kanji)
@@ -1514,21 +1698,34 @@ function placeKanji(player, source, kanji)
 		end
 	end
 	if not slot then
-		announce(player, "🏠 基地がいっぱい！お店で「基地を広げる」を買おう")
+		local state = playerState[player]
+		if state and #state.pendingEggs < 3 then
+			table.insert(state.pendingEggs,
+				{ source = source, kanji = kanji })
+			announce(player,
+				"🏠 基地がいっぱい！卵は一時置き場で待ってるよ（"
+				.. #state.pendingEggs .. "/3）文字を売ったり合体させたりしてみよう")
+		else
+			announce(player,
+				"🏠 基地も一時置き場もいっぱい！文字を売ったり合体させたりしてみよう")
+		end
 		return
 	end
 
 	-- まず卵の姿で置く
+	local sizeTier = rollSizeTier()
+	local eggScale = 0.9 + sizeTier * 0.18
 	local egg = Instance.new("Part")
 	egg.Name = "Egg"
 	egg.Shape = Enum.PartType.Ball
-	egg.Size = Vector3.new(3.5, 4.5, 3.5)
+	egg.Size = Vector3.new(3.5 * eggScale, 4.5 * eggScale, 3.5 * eggScale)
 	egg.Color = source.color
 	egg.Anchored = true
 	egg.CanCollide = false
-	egg.Position = slot.pad.Position + Vector3.new(0, 2.5, 0)
+	egg.Position = slot.pad.Position + Vector3.new(0, 2.5 * eggScale, 0)
 	egg.Parent = world
-	slot.pet = { char = nil, income = 0, eggPart = egg, hatched = false }
+	slot.pet = { char = nil, income = 0, eggPart = egg, hatched = false,
+		sizeTier = sizeTier }
 	announce(player, "🥚 逃げ切った！卵が孵化するよ")
 
 	task.delay(HATCH_TIME, function()
@@ -1536,8 +1733,14 @@ function placeKanji(player, source, kanji)
 			return
 		end
 		egg:Destroy()
-		placeChar(base, slot, kanji[1], kanji[2], source.income,
-			source.color, false)
+		local pet = placeChar(base, slot, kanji[1], kanji[2], source.income,
+			source.color, false, slot.pet.sizeTier)
+		if pet.sizeTier >= 3 then
+			announce(player, "✨ " .. pet.sizeName .. "な「" .. pet.char
+				.. "」が生まれた！💰" .. pet.income .. "/秒")
+		elseif pet.sizeTier == 2 then
+			announce(player, "🥚 大きい「" .. pet.char .. "」が生まれた！")
+		end
 	end)
 end
 
@@ -1598,7 +1801,38 @@ local function findCombo(selected)
 	return nil
 end
 
-local function discoveryBonus(entry)
+local discoveryBonus -- 後で定義
+local function registerDiscovery(player, entry)
+	local state = playerState[player]
+	if not state or state.discovered[entry.id] then
+		return false, 0
+	end
+	state.discovered[entry.id] = true
+	state.discoveredCount = state.discoveredCount + 1
+	local bonus = discoveryBonus(entry)
+	addMoney(player, bonus)
+	local leaderstats = player:FindFirstChild("leaderstats")
+	local found = leaderstats and leaderstats:FindFirstChild("発見")
+	if found then
+		found.Value = state.discoveredCount
+	end
+	local gate = gateByPassword[entry.result]
+	if gate then
+		openGateRemote:FireClient(player, gate.index)
+		task.delay(1.2, function()
+			announce(player, "⛩️ 合言葉だ！門が開いた気がする…")
+		end)
+	end
+	if state.discoveredCount >= #COMBOS then
+		announce(player, "👑 図鑑コンプリート！称号「文字マスター」！")
+	else
+		announce(player, "✨ 新発見！「" .. entry.result .. "」図鑑 "
+			.. state.discoveredCount .. "/" .. #COMBOS)
+	end
+	return true, bonus
+end
+
+function discoveryBonus(entry)
 	local multiplier = 4
 	if entry.kind == 3 then
 		multiplier = 5
@@ -1627,6 +1861,9 @@ getBaseStateRemote.OnServerInvoke = function(player)
 				char = slot.pet.char or "🥚",
 				reading = slot.pet.reading or "孵化中",
 				income = slot.pet.income,
+				sizeName = slot.pet.sizeName or "ふつう",
+				sellPrice = math.max(10,
+					slot.pet.income * SELL_MULTIPLIER),
 				hatched = slot.pet.hatched,
 			})
 		end
@@ -1685,40 +1922,180 @@ tryCombineRemote.OnServerInvoke = function(player, selectedIndices)
 	placeChar(base, targetSlot, entry.result, entry.reading, entry.income,
 		COMBO_COLORS[entry.kind], entry.kind == 4)
 
-	local isNew = not state.discovered[entry.id]
-	local bonus = 0
-	if isNew then
-		state.discovered[entry.id] = true
-		local gate = gateByPassword[entry.result]
-		if gate then
-			openGateRemote:FireClient(player, gate.index)
-			task.delay(1.2, function()
-				announce(player, "⛩️ 合言葉だ！門が開いた気がする…")
-			end)
-		end
-		state.discoveredCount = state.discoveredCount + 1
-		bonus = discoveryBonus(entry)
-		addMoney(player, bonus)
-		local leaderstats = player:FindFirstChild("leaderstats")
-		local found = leaderstats and leaderstats:FindFirstChild("発見")
-		if found then
-			found.Value = state.discoveredCount
-		end
-		if state.discoveredCount >= #COMBOS then
-			announce(player, "👑 図鑑コンプリート！称号「文字マスター」！")
-		else
-			announce(player, "✨ 新発見！「" .. entry.result .. "」図鑑 "
-				.. state.discoveredCount .. "/" .. #COMBOS)
-		end
-	end
+	local pet = targetSlot.pet
+	local isNew, bonus = registerDiscovery(player, entry)
+	tryPlacePending(player)
 	return {
 		success = true, isNew = isNew, result = entry.result,
-		reading = entry.reading, income = entry.income, bonus = bonus,
+		reading = entry.reading, income = pet.income, bonus = bonus,
 		message = "🎉 " .. table.concat(selectedChars, "＋") .. " ＝ 「"
-			.. entry.result .. "」（" .. entry.reading .. "）💰"
-			.. entry.income .. "/秒"
+			.. entry.result .. "」（" .. entry.reading .. "）"
+			.. (pet.sizeTier > 1 and (pet.sizeName .. "！") or "")
+			.. "💰" .. pet.income .. "/秒"
 			.. (bonus > 0 and (" 発見ボーナス 💰" .. bonus) or ""),
 	}
+end
+
+-- 文字を売る・捨てる（枠を空ける）
+sellCharRemote.OnServerInvoke = function(player, index, mode)
+	local baseIndex = playerBase[player]
+	if not baseIndex or type(index) ~= "number" then
+		return { success = false, message = "その文字は売れないよ" }
+	end
+	local slot = bases[baseIndex].slots[index]
+	if not slot or not slot.active or not slot.pet or not slot.pet.hatched then
+		return { success = false, message = "その文字は売れないよ" }
+	end
+	local char, income = slot.pet.char, slot.pet.income
+	if slot.pet.body then
+		slot.pet.body:Destroy()
+	end
+	slot.pet = nil
+	local price = 0
+	if mode == "sell" then
+		price = math.max(10, income * SELL_MULTIPLIER)
+		addMoney(player, price)
+	end
+	tryPlacePending(player)
+	if mode == "sell" then
+		return { success = true,
+			message = "💰 「" .. char .. "」を " .. price .. "円で売った！" }
+	end
+	return { success = true, message = "「" .. char .. "」を手放した" }
+end
+
+-- 合体: 持っている文字2つをくっつけると、必ず何か生まれる。
+-- 組み合わせレシピに当たればその結果（図鑑発見も兼ねる）。
+-- 外れても素材の格に応じた文字が生まれ、たまに格上が来る。
+-- ごく低確率（0.8%）で大当たり: ひらがな同士でも
+-- いきなり難しい漢字や伝説の言葉が生まれる。
+local JACKPOT_POOL = {
+	{ char = "鬱", reading = "うつ", income = 800 },
+	{ char = "龜", reading = "かめ", income = 800 },
+	{ char = "鑰", reading = "かぎ", income = 850 },
+	{ char = "驫", reading = "ひょう", income = 900 },
+	{ char = "鱗", reading = "うろこ", income = 850 },
+	{ char = "灩", reading = "えん", income = 900 },
+	{ char = "桜龍", reading = "さくらりゅう", income = 1200 },
+	{ char = "夢龍", reading = "ゆめりゅう", income = 1150 },
+	{ char = "海龍", reading = "かいりゅう", income = 1100 },
+	{ char = "花鳥風月", reading = "かちょうふうげつ", income = 1500 },
+}
+
+fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
+	local baseIndex = playerBase[player]
+	local state = playerState[player]
+	if not baseIndex or not state
+		or type(selectedIndices) ~= "table" or #selectedIndices ~= 2
+		or selectedIndices[1] == selectedIndices[2] then
+		return { success = false, message = "合体させる文字を2個選んでね" }
+	end
+	local base = bases[baseIndex]
+	local selectedSlots, selectedChars = {}, {}
+	for _, index in ipairs(selectedIndices) do
+		local slot = type(index) == "number" and base.slots[index] or nil
+		if not slot or not slot.active or not slot.pet
+			or not slot.pet.hatched then
+			return { success = false, message = "その文字は合体できないよ" }
+		end
+		table.insert(selectedSlots, slot)
+		table.insert(selectedChars, slot.pet.char)
+	end
+	local materialIncome = math.max(
+		selectedSlots[1].pet.baseIncome or selectedSlots[1].pet.income,
+		selectedSlots[2].pet.baseIncome or selectedSlots[2].pet.income)
+	local materialSize = math.max(selectedSlots[1].pet.sizeTier or 1,
+		selectedSlots[2].pet.sizeTier or 1)
+	local entry = findCombo(selectedChars)
+	local jackpot = math.random() < FUSION_JACKPOT_RATE
+
+	-- 素材を消費して1つにする（枠が1つ空く）
+	for _, slot in ipairs(selectedSlots) do
+		if slot.pet.body then
+			slot.pet.body:Destroy()
+		end
+		slot.pet = nil
+	end
+	local targetSlot = selectedSlots[1].index < selectedSlots[2].index
+		and selectedSlots[1] or selectedSlots[2]
+	-- 大きい素材の合体は、たまに大きさを引き継ぐ
+	local sizeTier = rollSizeTier()
+	if materialSize > sizeTier and math.random() < 0.35 then
+		sizeTier = materialSize
+	end
+
+	local resultChar, resultReading, resultIncome, color, glow
+	local isNew, bonus = false, 0
+	if jackpot then
+		local prize = JACKPOT_POOL[math.random(1, #JACKPOT_POOL)]
+		resultChar, resultReading, resultIncome =
+			prize.char, prize.reading, prize.income
+		color, glow = COMBO_COLORS[4], true
+		sizeTier = math.max(sizeTier, 3)
+		if entry then
+			isNew, bonus = registerDiscovery(player, entry)
+		end
+	elseif entry then
+		resultChar, resultReading, resultIncome =
+			entry.result, entry.reading, entry.income
+		color, glow = COMBO_COLORS[entry.kind], entry.kind == 4
+		isNew, bonus = registerDiscovery(player, entry)
+	else
+		-- 外れても必ず生まれる。素材の格に応じた結果を抽選する
+		local gradeUp = math.random() < 0.12
+		local ceiling = materialIncome * (gradeUp and 3 or 1.6)
+		local pool = {}
+		for _, candidate in ipairs(COMBOS) do
+			if candidate.income <= ceiling then
+				table.insert(pool, candidate)
+			end
+		end
+		if #pool == 0 then
+			pool = { COMBOS[1] }
+		end
+		-- 格に近い結果ほど出やすいよう、収入で重み付けする
+		local totalWeight, weights = 0, {}
+		for i, candidate in ipairs(pool) do
+			local weight = candidate.income
+			weights[i] = weight
+			totalWeight = totalWeight + weight
+		end
+		local roll = math.random() * totalWeight
+		local picked = pool[#pool]
+		for i, candidate in ipairs(pool) do
+			roll = roll - weights[i]
+			if roll <= 0 then
+				picked = candidate
+				break
+			end
+		end
+		resultChar, resultReading = picked.result, picked.reading
+		resultIncome = math.max(picked.income,
+			math.floor(materialIncome * 0.9))
+		color, glow = COMBO_COLORS[picked.kind], picked.kind == 4
+	end
+
+	local pet = placeChar(base, targetSlot, resultChar, resultReading,
+		resultIncome, color, glow, sizeTier)
+	tryPlacePending(player)
+
+	if jackpot then
+		announce(player, "🌟 大当たり！！「"
+			.. table.concat(selectedChars, "＋") .. "」から「"
+			.. resultChar .. "」が生まれた！！")
+		return { success = true, jackpot = true, isNew = isNew,
+			result = resultChar, income = pet.income, bonus = bonus,
+			message = "🌟 大当たり！！ " .. table.concat(selectedChars, "＋")
+				.. " ＝ 「" .. resultChar .. "」（" .. resultReading
+				.. "）" .. pet.sizeName .. "！💰" .. pet.income .. "/秒" }
+	end
+	return { success = true, isNew = isNew, result = resultChar,
+		income = pet.income, bonus = bonus,
+		message = "✨ 合体！ " .. table.concat(selectedChars, "＋")
+			.. " ＝ 「" .. resultChar .. "」（" .. resultReading .. "）"
+			.. (pet.sizeTier > 1 and (pet.sizeName .. "！") or "")
+			.. "💰" .. pet.income .. "/秒"
+			.. (bonus > 0 and (" 発見ボーナス 💰" .. bonus) or "") }
 end
 
 -- 図鑑（未発見の答えは送らない）
@@ -1752,6 +2129,8 @@ local function shopLevelText(kind, state)
 		return "Lv" .. state.shoe
 	elseif kind == "expand" then
 		return EXPAND_SLOTS[state.expand + 1] .. "個"
+	elseif kind == "omamori" then
+		return "Lv" .. state.omamori
 	else
 		return "Lv" .. state.machine
 	end
@@ -1813,8 +2192,13 @@ buyItemRemote.OnServerInvoke = function(player, kind)
 	elseif kind == "expand" then
 		state.expand = state.expand + 1
 		applyExpansionVisual(bases[baseIndex], state.expand)
+		tryPlacePending(player)
 		message = "🏠 基地が広くなった！置ける文字 "
 			.. EXPAND_SLOTS[state.expand + 1] .. "個"
+	elseif kind == "omamori" then
+		state.omamori = state.omamori + 1
+		message = "🧧 おまもりLv" .. state.omamori
+			.. "！ほしい文字が出やすくなった気がする"
 	else
 		state.machine = state.machine + 1
 		updateMachineLabels(bases[baseIndex])
@@ -1900,6 +2284,9 @@ local CLERK_LINES = {
 	"卵ってのは、開けるまで分からないのがいいんだ",
 	"そういえば『春の花が咲くころ、最後の門が開く』って聞いたよ",
 	"守り手の顔をよく見てごらん。何か分かるかもね",
+	"おまもりってのはね、願う気持ちが大事なんだよ",
+	"昔のお客さんが、文字と文字をくっつけたら大変なものが生まれたって…",
+	"基地がいっぱいなら、文字を売るのも手だよ",
 }
 task.spawn(function()
 	local lineIndex = 0
@@ -2083,6 +2470,7 @@ end)
 Players.PlayerAdded:Connect(function(player)
 	playerState[player] = {
 		training = 0, shoe = 0, machine = 1, expand = 0,
+		omamori = 0, pity = 0, pendingEggs = {},
 		discovered = {}, discoveredCount = 0,
 		onTreadmill = false, inRiver = false, popupAcc = 0, prevX = nil,
 		runTrack = nil, runCharacter = nil,

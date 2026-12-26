@@ -1,4 +1,4 @@
--- 文字を盗め！ v3（画面側）
+-- 文字を盗め！ v4（画面側）
 -- 置き場所: StarterPlayer > StarterPlayerScripts に LocalScript を作って、この中身を貼る
 -- お金・速さの表示、組み合わせ台、図鑑、お店、門の結界、アナウンスを出します。
 
@@ -12,6 +12,8 @@ local speed = leaderstats:WaitForChild("速さ")
 local remotes = ReplicatedStorage:WaitForChild("MojiRemotes")
 local getBaseStateRemote = remotes:WaitForChild("GetBaseState")
 local tryCombineRemote = remotes:WaitForChild("TryCombine")
+local sellCharRemote = remotes:WaitForChild("SellChar")
+local fuseCharsRemote = remotes:WaitForChild("FuseChars")
 local getZukanRemote = remotes:WaitForChild("GetZukan")
 local openBenchRemote = remotes:WaitForChild("OpenBench")
 local announceRemote = remotes:WaitForChild("Announce")
@@ -214,32 +216,32 @@ end
 -- ===== 組み合わせ台パネル =====
 local benchPanel = makePanel("🧪 組み合わせ台")
 local benchInfo = Instance.new("TextLabel")
-benchInfo.Size = UDim2.new(1, -32, 0, 34)
-benchInfo.Position = UDim2.new(0, 16, 0, 58)
+benchInfo.Size = UDim2.new(1, -32, 0, 28)
+benchInfo.Position = UDim2.new(0, 16, 0, 52)
 benchInfo.BackgroundTransparency = 1
 benchInfo.Font = Enum.Font.SourceSansBold
 benchInfo.TextSize = 19
 benchInfo.TextXAlignment = Enum.TextXAlignment.Left
 benchInfo.TextColor3 = Color3.fromRGB(80, 60, 110)
-benchInfo.Text = "文字を2〜4個、順番に選んで「ためす！」"
+benchInfo.Text = "2〜4個でためす／2個で合体／1個で売る・捨てる"
 benchInfo.Parent = benchPanel
 
 local slotFrame = Instance.new("ScrollingFrame")
-slotFrame.Size = UDim2.new(1, -32, 1, -250)
-slotFrame.Position = UDim2.new(0, 16, 0, 96)
+slotFrame.Size = UDim2.new(1, -32, 1, -278)
+slotFrame.Position = UDim2.new(0, 16, 0, 82)
 slotFrame.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
 slotFrame.BorderSizePixel = 0
 slotFrame.Parent = benchPanel
 addCorner(slotFrame, 12)
 local slotLayout = Instance.new("UIGridLayout")
-slotLayout.CellSize = UDim2.new(0, 68, 0, 58)
+slotLayout.CellSize = UDim2.new(0, 64, 0, 48)
 slotLayout.CellPadding = UDim2.new(0, 6, 0, 6)
 slotLayout.Parent = slotFrame
 setupScroll(slotFrame, slotLayout)
 
 local selectedLabel = Instance.new("TextLabel")
-selectedLabel.Size = UDim2.new(1, -32, 0, 40)
-selectedLabel.Position = UDim2.new(0, 16, 1, -146)
+selectedLabel.Size = UDim2.new(1, -32, 0, 32)
+selectedLabel.Position = UDim2.new(0, 16, 1, -188)
 selectedLabel.BackgroundTransparency = 1
 selectedLabel.Font = Enum.Font.SourceSansBold
 selectedLabel.TextSize = 24
@@ -248,8 +250,8 @@ selectedLabel.Text = "選んだ文字：なし"
 selectedLabel.Parent = benchPanel
 
 local resultLabel = Instance.new("TextLabel")
-resultLabel.Size = UDim2.new(1, -32, 0, 40)
-resultLabel.Position = UDim2.new(0, 16, 1, -106)
+resultLabel.Size = UDim2.new(1, -32, 0, 36)
+resultLabel.Position = UDim2.new(0, 16, 1, -154)
 resultLabel.BackgroundTransparency = 1
 resultLabel.Font = Enum.Font.SourceSansBold
 resultLabel.TextSize = 21
@@ -261,6 +263,8 @@ resultLabel.Parent = benchPanel
 local selected = {} -- 選んだスロット番号（順番つき）
 local slotButtons = {} -- [スロット番号] = ボタン
 local slotChars = {} -- [スロット番号] = 文字
+local slotSellPrices = {} -- [スロット番号] = 売値
+local pendingAction = nil -- 売る・捨てるの確認待ち { index, mode }
 
 local function refreshSelection()
 	if #selected == 0 then
@@ -298,7 +302,7 @@ local function refreshBench()
 		resultLabel.Text = "読み込みに失敗しちゃった。もう一度開いてね"
 		return
 	end
-	benchInfo.Text = "文字を2〜4個、順番に選んで「ためす！」　図鑑 "
+	benchInfo.Text = "2〜4個でためす／2個で合体／1個で売る・捨てる　図鑑 "
 		.. state.discoveredCount .. "/" .. state.totalCombos
 	for _, child in ipairs(slotFrame:GetChildren()) do
 		if child:IsA("TextButton") then
@@ -307,7 +311,9 @@ local function refreshBench()
 	end
 	slotButtons = {}
 	slotChars = {}
+	slotSellPrices = {}
 	selected = {}
+	pendingAction = nil
 	if #state.slots == 0 then
 		resultLabel.Text = "まだ文字がないよ。卵を盗んで集めよう！"
 	else
@@ -323,13 +329,17 @@ local function refreshBench()
 		button.TextSize = 22
 		button.TextWrapped = true
 		makeDragScrollable(button, slotFrame)
-		local baseText = slot.char .. "\n💰" .. slot.income .. "/秒"
+		local baseText = slot.char
+			.. (slot.sizeName and slot.sizeName ~= "ふつう"
+				and ("（" .. slot.sizeName .. "）") or "")
+			.. "\n💰" .. slot.income .. "/秒"
 		button.Text = baseText
 		button:SetAttribute("BaseText", baseText)
 		button.Parent = slotFrame
 		addCorner(button, 12)
 		slotButtons[slot.index] = button
 		slotChars[slot.index] = slot.char
+		slotSellPrices[slot.index] = slot.sellPrice or 0
 		if slot.hatched then
 			button.MouseButton1Click:Connect(function()
 				if wasDragged(button) then
@@ -343,6 +353,7 @@ local function refreshBench()
 						return
 					end
 				end
+				pendingAction = nil
 				if #selected >= 4 then
 					resultLabel.Text = "選べるのは4個までだよ"
 					return
@@ -355,8 +366,8 @@ local function refreshBench()
 	refreshSelection()
 end
 
-local tryButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 56),
-	UDim2.new(0.03, 0, 1, -64), "🧪 ためす！",
+local tryButton = makeButton(benchPanel, UDim2.new(0.30, 0, 0, 48),
+	UDim2.new(0.03, 0, 1, -112), "🧪 ためす！",
 	Color3.fromRGB(90, 180, 90))
 tryButton.MouseButton1Click:Connect(function()
 	if #selected < 2 then
@@ -375,11 +386,80 @@ tryButton.MouseButton1Click:Connect(function()
 	resultLabel.Text = message
 end)
 
-local clearButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 56),
-	UDim2.new(0.52, 0, 1, -64), "選びなおす",
+local fuseButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 48),
+	UDim2.new(0.35, 0, 1, -112), "✨ 合体",
+	Color3.fromRGB(200, 120, 220))
+fuseButton.MouseButton1Click:Connect(function()
+	if #selected ~= 2 then
+		resultLabel.Text = "合体させる文字を2個選んでね"
+		return
+	end
+	local ok, result = pcall(function()
+		return fuseCharsRemote:InvokeServer(selected)
+	end)
+	if not ok or not result then
+		resultLabel.Text = "通信に失敗しちゃった。もう一度ためしてね"
+		return
+	end
+	local message = result.message
+	refreshBench()
+	resultLabel.Text = message
+end)
+
+-- 売る・捨てるは誤操作防止に2回押し（1回目で確認表示）
+local function sellOrDiscard(mode)
+	if #selected ~= 1 then
+		resultLabel.Text = (mode == "sell" and "売る" or "捨てる")
+			.. "文字を1個選んでね"
+		return
+	end
+	local index = selected[1]
+	if not pendingAction or pendingAction.index ~= index
+		or pendingAction.mode ~= mode then
+		pendingAction = { index = index, mode = mode }
+		if mode == "sell" then
+			resultLabel.Text = "「" .. (slotChars[index] or "?") .. "」を💰"
+				.. (slotSellPrices[index] or 0)
+				.. "円で売る？もう一度「売る」を押してね"
+		else
+			resultLabel.Text = "「" .. (slotChars[index] or "?")
+				.. "」を捨てる？もう一度「捨てる」を押してね"
+		end
+		return
+	end
+	pendingAction = nil
+	local ok, result = pcall(function()
+		return sellCharRemote:InvokeServer(index, mode)
+	end)
+	if not ok or not result then
+		resultLabel.Text = "通信に失敗しちゃった。もう一度ためしてね"
+		return
+	end
+	local message = result.message
+	refreshBench()
+	resultLabel.Text = message
+end
+
+local sellButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 48),
+	UDim2.new(0.57, 0, 1, -112), "💰 売る",
+	Color3.fromRGB(230, 160, 60))
+sellButton.MouseButton1Click:Connect(function()
+	sellOrDiscard("sell")
+end)
+
+local discardButton = makeButton(benchPanel, UDim2.new(0.18, 0, 0, 48),
+	UDim2.new(0.79, 0, 1, -112), "捨てる",
+	Color3.fromRGB(170, 120, 120))
+discardButton.MouseButton1Click:Connect(function()
+	sellOrDiscard("discard")
+end)
+
+local clearButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 48),
+	UDim2.new(0.03, 0, 1, -58), "選びなおす",
 	Color3.fromRGB(160, 160, 170))
 clearButton.MouseButton1Click:Connect(function()
 	selected = {}
+	pendingAction = nil
 	resultLabel.Text = ""
 	refreshSelection()
 end)
@@ -469,8 +549,8 @@ local function openZukan()
 end
 
 -- 組み合わせ台パネルから図鑑を開くボタン
-local benchZukanButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 56),
-	UDim2.new(0.76, 0, 1, -64), "📖 図鑑",
+local benchZukanButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 48),
+	UDim2.new(0.51, 0, 1, -58), "📖 図鑑",
 	Color3.fromRGB(90, 140, 220))
 benchZukanButton.MouseButton1Click:Connect(openZukan)
 
@@ -500,7 +580,7 @@ shopMessage.Text = ""
 shopMessage.Parent = shopPanel
 
 -- お店の行はパネルの高さに合わせて縮める
--- （スマホ横画面でも3行とメッセージが収まるように）
+-- （スマホ横画面でも4行とメッセージが収まるように）
 local function layoutShopRows()
 	local panelHeight = shopPanel.AbsoluteSize.Y
 	if panelHeight <= 0 then
@@ -508,7 +588,13 @@ local function layoutShopRows()
 	end
 	local top = 100
 	local available = (panelHeight - 64) - top
-	local rowHeight = math.clamp((available - 16) / 3, 40, 76)
+	local rowCount = 0
+	for _ in pairs(shopRows) do
+		rowCount = rowCount + 1
+	end
+	rowCount = math.max(rowCount, 1)
+	local rowHeight = math.clamp(
+		(available - (rowCount - 1) * 8) / rowCount, 34, 76)
 	for _, row in pairs(shopRows) do
 		local y = top + (row.index - 1) * (rowHeight + 8)
 		row.label.Position = UDim2.new(0, 16, 0, y)
