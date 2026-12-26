@@ -2578,7 +2578,8 @@ end
 local function buildGlyphTemplate(glyph)
 	local editable = AssetService:CreateEditableMesh()
 	if not editable then
-		error("CreateEditableMesh returned nil (memory budget?)")
+		error("[stage:editable] CreateEditableMesh returned nil "
+			.. "(memory budget?)")
 	end
 	local halfDepth = 0.2
 	local frontIds, backIds = {}, {}
@@ -2619,13 +2620,33 @@ local function buildGlyphTemplate(glyph)
 		end
 	end
 	editable:RemoveUnused()
-	-- 静的Contentに焼いてからMeshPart化すると、他プレイヤーにも複製される
-	local opaque = AssetService:CreateDataModelContentAsync(
-		Content.fromObject(editable))
-	local part = AssetService:CreateMeshPartAsync(opaque, {
-		CollisionFidelity = Enum.CollisionFidelity.Box,
-	})
+	-- 静的Contentに焼いてからMeshPart化すると、他プレイヤーにも複製される。
+	-- CreateDataModelContentAsyncは (CreateContentResult, Content) の
+	-- タプルを返す。第1戻り値をContentとして渡すとキャストエラーになる。
+	local bakeOk, bakeResult, opaque = pcall(function()
+		return AssetService:CreateDataModelContentAsync(
+			Content.fromObject(editable))
+	end)
+	if not bakeOk then
+		editable:Destroy()
+		error("[stage:bake] " .. tostring(bakeResult))
+	end
+	if bakeResult ~= Enum.CreateContentResult.Success then
+		editable:Destroy()
+		error("[stage:bake] CreateContentResult=" .. tostring(bakeResult))
+	end
+	local partOk, part = pcall(function()
+		return AssetService:CreateMeshPartAsync(opaque, {
+			CollisionFidelity = Enum.CollisionFidelity.Box,
+		})
+	end)
 	editable:Destroy()
+	if not partOk then
+		error("[stage:meshpart] " .. tostring(part))
+	end
+	if not part then
+		error("[stage:meshpart] CreateMeshPartAsync returned nil")
+	end
 	part.Name = "CharMesh"
 	part.Anchored = true
 	part.CanCollide = false
@@ -2655,8 +2676,8 @@ task.spawn(function()
 		else
 			glyphMeshFailed = true
 			glyphMeshError = tostring(part)
-			warn("[文字を盗め] 立体文字の生成に失敗（Mesh / Image APIsが"
-				.. "無効の可能性）。板文字で表示します: " .. tostring(part))
+			warn("[文字を盗め] 立体文字の生成に失敗。"
+				.. "板文字で表示します: " .. tostring(part))
 			break
 		end
 	end
