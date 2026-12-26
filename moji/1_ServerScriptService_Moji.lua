@@ -665,7 +665,7 @@ local function makeSpeechBubble(parent, offsetY)
 	gui.Size = UDim2.new(0, 330, 0, 118)
 	gui.StudsOffset = Vector3.new(0, offsetY, 0)
 	gui.AlwaysOnTop = true
-	gui.MaxDistance = 70
+	gui.MaxDistance = 35 -- お店の近くでだけ見える
 	gui.Enabled = false
 	gui.Parent = parent
 	-- しっぽ（45度回した四角を吹き出しの下に置く）
@@ -6209,27 +6209,36 @@ local CLERK_LINES = {
 }
 task.spawn(function()
 	local lineIndex = 0
+	local lastSpokeAt = 0
 	while true do
-		task.wait(38)
-		lineIndex = lineIndex % #CLERK_LINES + 1
-		local line = CLERK_LINES[lineIndex]
-		if shopkeeperLabel then
-			shopkeeperLabel.Text = "「" .. line .. "」"
-			shopkeeperBubble.Enabled = true
-		end
-		-- お店の近くにいる人にだけ聞こえる
+		task.wait(5)
+		-- お店の近くにプレイヤーがいるときだけ話す（間隔は38秒以上あける）
+		local nearPlayers = {}
 		for _, player in ipairs(Players:GetPlayers()) do
 			local character = player.Character
 			local root = character
 				and character:FindFirstChild("HumanoidRootPart")
-			if root and (root.Position - Vector3.new(-45, 0, 100)).Magnitude < 45 then
-				announce(player, "おじさん：「" .. line .. "」")
+			if root and (root.Position - Vector3.new(-45, 0, 100)).Magnitude < 40 then
+				table.insert(nearPlayers, player)
 			end
 		end
-		task.wait(12)
-		if shopkeeperLabel then
-			shopkeeperLabel.Text = ""
-			shopkeeperBubble.Enabled = false
+		if #nearPlayers > 0 and os.clock() - lastSpokeAt >= 38 then
+			lastSpokeAt = os.clock()
+			lineIndex = lineIndex % #CLERK_LINES + 1
+			local line = CLERK_LINES[lineIndex]
+			if shopkeeperLabel then
+				shopkeeperLabel.Text = "「" .. line .. "」"
+				shopkeeperBubble.Enabled = true
+			end
+			-- お店の近くにいる人にだけ聞こえる
+			for _, player in ipairs(nearPlayers) do
+				announce(player, "おじさん：「" .. line .. "」")
+			end
+			task.wait(12)
+			if shopkeeperLabel then
+				shopkeeperLabel.Text = ""
+				shopkeeperBubble.Enabled = false
+			end
 		end
 	end
 end)
