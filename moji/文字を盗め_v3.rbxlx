@@ -2291,33 +2291,24 @@ local function showAnnounce(text)
 end
 announceRemote.OnClientEvent:Connect(showAnnounce)
 
--- 遊び方の案内
-local help = Instance.new("TextLabel")
-help.Size = UDim2.new(0.92, 0, 0, 40)
-help.Position = UDim2.new(0.04, 0, 1, -48)
-help.BackgroundTransparency = 0.4
-help.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
-help.TextColor3 = Color3.fromRGB(255, 255, 255)
-help.Font = Enum.Font.SourceSansBold
-help.TextSize = 17
-help.TextWrapped = true
-help.Text = "🥚 卵を盗んで安全地帯まで逃げよう！🧪 文字が集まったら組み合わせ台で実験。"
-	.. "🛒 買い物はお店で。⛩️ 門の先へは合言葉がいるみたい"
-help.Parent = gui
-addCorner(help)
-
--- パネル（組み合わせ台・図鑑の共通の枠）
+-- パネル（組み合わせ台・図鑑・お店の共通の枠）
+-- スマホ横画面（高さ約360px）でも下部のボタンまで収まるよう、
+-- 画面の92%を中央に置き、最小高さは小さくする。
+-- 中身は下端基準（1, -○○）で配置しているので、パネルが縮んでも
+-- 「ためす！」ボタンや選択中・結果表示は常に見える。
+-- 文字スロット一覧は残りの高さに合わせて縮み、スクロールで見る。
 local function makePanel(title)
 	local panel = Instance.new("Frame")
-	panel.Size = UDim2.new(0.78, 0, 0.8, 0)
-	panel.Position = UDim2.new(0.11, 0, 0.1, 0)
+	panel.AnchorPoint = Vector2.new(0.5, 0.5)
+	panel.Size = UDim2.new(0.92, 0, 0.92, 0)
+	panel.Position = UDim2.new(0.5, 0, 0.5, 0)
 	panel.BackgroundColor3 = Color3.fromRGB(255, 250, 235)
 	panel.Visible = false
 	panel.Parent = gui
 	addCorner(panel, 16)
 	local constraint = Instance.new("UISizeConstraint")
 	constraint.MaxSize = Vector2.new(780, 640)
-	constraint.MinSize = Vector2.new(320, 420)
+	constraint.MinSize = Vector2.new(260, 240)
 	constraint.Parent = panel
 
 	local titleLabel = Instance.new("TextLabel")
@@ -2654,6 +2645,26 @@ shopMessage.TextColor3 = Color3.fromRGB(180, 90, 20)
 shopMessage.Text = ""
 shopMessage.Parent = shopPanel
 
+-- お店の行はパネルの高さに合わせて縮める
+-- （スマホ横画面でも3行とメッセージが収まるように）
+local function layoutShopRows()
+	local panelHeight = shopPanel.AbsoluteSize.Y
+	if panelHeight <= 0 then
+		return
+	end
+	local top = 100
+	local available = (panelHeight - 64) - top
+	local rowHeight = math.clamp((available - 16) / 3, 40, 76)
+	for _, row in pairs(shopRows) do
+		local y = top + (row.index - 1) * (rowHeight + 8)
+		row.label.Position = UDim2.new(0, 16, 0, y)
+		row.label.Size = UDim2.new(1, -210, 0, rowHeight)
+		row.button.Position = UDim2.new(1, -186, 0, y)
+		row.button.Size = UDim2.new(0, 170, 0, rowHeight)
+	end
+end
+shopPanel:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutShopRows)
+
 local function refreshShop(state)
 	if not state then
 		local ok, fetched = pcall(function()
@@ -2696,7 +2707,7 @@ local function refreshShop(state)
 				shopMessage.Text = result.message
 				refreshShop(result.state)
 			end)
-			row = { label = label, button = button }
+			row = { label = label, button = button, index = rowIndex }
 			shopRows[item.kind] = row
 		end
 		row.label.Text = "　" .. item.icon .. " " .. item.name
@@ -2713,6 +2724,7 @@ local function refreshShop(state)
 			end
 		end
 	end
+	layoutShopRows()
 end
 
 local function openShop()
@@ -2747,20 +2759,21 @@ task.spawn(function()
 end)
 
 
--- 画面右上のボタン
-local benchButton = makeButton(gui, UDim2.new(0, 170, 0, 52),
-	UDim2.new(1, -182, 0, 76), "🧪 組み合わせ",
-	Color3.fromRGB(150, 100, 200))
+-- 画面右上のアイコンボタン（文字なし・小型）
+local function makeIconButton(y, icon, color)
+	local button = makeButton(gui, UDim2.new(0, 56, 0, 56),
+		UDim2.new(1, -68, 0, y), icon, color)
+	button.TextSize = 32
+	return button
+end
+
+local benchButton = makeIconButton(76, "🧪", Color3.fromRGB(150, 100, 200))
 benchButton.MouseButton1Click:Connect(openBench)
 
-local zukanButton = makeButton(gui, UDim2.new(0, 170, 0, 52),
-	UDim2.new(1, -182, 0, 136), "📖 図鑑",
-	Color3.fromRGB(90, 140, 220))
+local zukanButton = makeIconButton(140, "📖", Color3.fromRGB(90, 140, 220))
 zukanButton.MouseButton1Click:Connect(openZukan)
 
-local shopButton = makeButton(gui, UDim2.new(0, 170, 0, 52),
-	UDim2.new(1, -182, 0, 196), "🛒 おみせ",
-	Color3.fromRGB(230, 160, 60))
+local shopButton = makeIconButton(204, "🛒", Color3.fromRGB(230, 160, 60))
 shopButton.MouseButton1Click:Connect(openShop)
 ]]></ProtectedString>
 				</Properties>
