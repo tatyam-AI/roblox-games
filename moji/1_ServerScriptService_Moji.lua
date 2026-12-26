@@ -1599,6 +1599,7 @@ local function makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 	local center = slot.pad.Position + Vector3.new(0, height / 2 + 0.3, 0)
 	local model = Instance.new("Model")
 	model.Name = "Kanji_" .. char
+	model:SetAttribute("BoardFallback", true)
 	model.Parent = world
 	local dark = Color3.new(color.R * 0.55, color.G * 0.55, color.B * 0.6)
 	local light = Color3.new(
@@ -1607,11 +1608,11 @@ local function makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 		math.min(1, color.B * 1.15 + 0.08))
 	local layers = {
 		{ size = Vector3.new(width + 0.7, height + 0.7, 0.5),
-			offset = -0.55, color = dark, face = Enum.NormalId.Back },
+			offset = -0.55, color = dark, face = Enum.NormalId.Front },
 		{ size = Vector3.new(width, height, 0.7),
 			offset = 0, color = color, face = nil },
 		{ size = Vector3.new(width - 0.5, height - 0.5, 0.5),
-			offset = 0.55, color = light, face = Enum.NormalId.Front },
+			offset = 0.55, color = light, face = Enum.NormalId.Back },
 	}
 	for _, layer in ipairs(layers) do
 		local part = Instance.new("Part")
@@ -1634,8 +1635,14 @@ local function makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 			text.BackgroundTransparency = 1
 			text.Font = Enum.Font.SourceSansBold
 			text.TextScaled = true
-			text.TextColor3 = Color3.fromRGB(40, 40, 60)
-			text.TextStrokeColor3 = Color3.fromRGB(255, 255, 255)
+			local luminance = 0.299 * layer.color.R
+				+ 0.587 * layer.color.G + 0.114 * layer.color.B
+			text.TextColor3 = luminance > 0.55
+				and Color3.fromRGB(35, 35, 55)
+				or Color3.fromRGB(255, 255, 255)
+			text.TextStrokeColor3 = luminance > 0.55
+				and Color3.fromRGB(255, 255, 255)
+				or Color3.fromRGB(35, 35, 55)
 			text.TextStrokeTransparency = 0.55
 			text.Text = char
 			text.Parent = surface
@@ -2067,6 +2074,12 @@ sNXdg+Uk9ixyK6P0h2dQcy4Ymnez+yBhoBLhCC7ZdWH8gEhg9kAkVWDpuA4s+1jbHp2hOcO0XO+nPZGp
 ]]
 local glyphTemplates = {} -- コードポイント -> {part, width, height}
 local glyphMeshFailed = false
+local glyphMeshReady = false
+local glyphMeshError = nil
+local upgradeBoardBodies = nil -- 後で定義（生成完了時に板文字を置き換える）
+local glyphTemplateFolder = Instance.new("Folder")
+glyphTemplateFolder.Name = "GlyphTemplates"
+glyphTemplateFolder.Parent = game:GetService("ServerStorage")
 
 local function decodeGlyphData()
 	local cleaned = string.gsub(GLYPH_DATA_B64, "%s", "")
@@ -2166,7 +2179,9 @@ local function buildGlyphTemplate(glyph)
 	part.Name = "CharMesh"
 	part.Anchored = true
 	part.CanCollide = false
+	part.DoubleSided = true
 	part.Material = Enum.Material.SmoothPlastic
+	part.Parent = glyphTemplateFolder
 	return part
 end
 
@@ -2174,6 +2189,7 @@ task.spawn(function()
 	local ok, data = pcall(decodeGlyphData)
 	if not ok then
 		glyphMeshFailed = true
+		glyphMeshError = tostring(data)
 		warn("[文字を盗め] 立体文字データの復元に失敗。板文字で表示します: "
 			.. tostring(data))
 		return
@@ -2188,13 +2204,24 @@ task.spawn(function()
 			made = made + (1)
 		else
 			glyphMeshFailed = true
+			glyphMeshError = tostring(part)
 			warn("[文字を盗め] 立体文字の生成に失敗（Mesh / Image APIsが"
 				.. "無効の可能性）。板文字で表示します: " .. tostring(part))
 			break
 		end
 	end
-	if not glyphMeshFailed then
+	if glyphMeshFailed then
+		for _, player in ipairs(Players:GetPlayers()) do
+			announce(player, "⚠ 立体文字の生成に失敗（板文字で表示中）: "
+				.. string.sub(tostring(glyphMeshError), 1, 120))
+		end
+	else
+		glyphMeshReady = true
 		print("[文字を盗め] 立体文字テンプレート生成完了: " .. made .. "文字")
+		while not upgradeBoardBodies do
+			task.wait(0.1)
+		end
+		upgradeBoardBodies()
 	end
 end)
 
@@ -2233,6 +2260,7 @@ local function makeMeshBody(slot, char, color, glow, sizeTier)
 	local cursorX = slot.pad.Position.X - totalWidth * glyphScale / 2
 	for _, template in ipairs(glyphs) do
 		local part = template.part:Clone()
+		part.DoubleSided = true
 		part.Size = template.part.Size * glyphScale
 		part.Color = color
 		if glow then
@@ -2267,6 +2295,25 @@ local function makeCharBody(slot, char, reading, income, color, glow, sizeTier)
 	return makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 end
 
+-- 生成完了前に置かれた板文字を、立体文字に置き換える
+upgradeBoardBodies = function()
+	for _, base in ipairs(bases) do
+		for _, slot in ipairs(base.slots) do
+			local pet = slot.pet
+			if pet and pet.body and pet.char
+				and pet.body:GetAttribute("BoardFallback") then
+				local ok, body = pcall(makeMeshBody, slot, pet.char,
+					pet.color or Color3.fromRGB(255, 255, 255),
+					pet.glow, pet.sizeTier)
+				if ok and body then
+					pet.body:Destroy()
+					pet.body = body
+				end
+			end
+		end
+	end
+end
+
 -- 組み合わせ結果などをスロットに直接置く
 function placeChar(base, slot, char, reading, baseIncome, color, glow, sizeTier)
 	sizeTier = sizeTier or rollSizeTier()
@@ -2276,7 +2323,7 @@ function placeChar(base, slot, char, reading, baseIncome, color, glow, sizeTier)
 	slot.pet = {
 		char = char, reading = reading, income = income,
 		baseIncome = baseIncome, sizeTier = sizeTier, sizeName = tier.name,
-		body = body, hatched = true,
+		body = body, hatched = true, color = color, glow = glow,
 	}
 	return slot.pet
 end
@@ -3084,6 +3131,12 @@ end)
 
 -- ===== プレイヤーが入る・出る =====
 Players.PlayerAdded:Connect(function(player)
+	task.delay(3, function()
+		if glyphMeshFailed and player.Parent then
+			announce(player, "⚠ 立体文字の生成に失敗（板文字で表示中）: "
+				.. string.sub(tostring(glyphMeshError), 1, 120))
+		end
+	end)
 	playerState[player] = {
 		training = 0, shoe = 0, machine = 1, expand = 0,
 		omamori = 0, pity = 0, pendingEggs = {},

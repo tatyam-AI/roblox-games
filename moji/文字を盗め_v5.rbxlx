@@ -1,4 +1,5 @@
-<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+<?xml version='1.0' encoding='utf-8'?>
+<roblox xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
 	<External>null</External>
 	<External>nil</External>
 	<Item class="Workspace" referent="RBX0">
@@ -13,7 +14,7 @@
 		<Item class="Script" referent="RBX2">
 			<Properties>
 				<string name="Name">MojiServer</string>
-				<ProtectedString name="Source"><![CDATA[-- 文字を盗め！ v5（サーバー側）
+				<ProtectedString name="Source">-- 文字を盗め！ v5（サーバー側）
 -- 置き場所: ServerScriptService に Script を作って、この中身を貼る
 -- フィールドの巣から卵を盗んで、追ってくる守り手から逃げ切ろう。
 -- v5の新要素: 全文字が本物の立体文字（失敗時は板文字に戻る）
@@ -58,11 +59,11 @@ local SIZE_TIERS = {
 }
 local function rollSizeTier()
 	local roll = math.random()
-	if roll < 0.01 then
+	if roll &lt; 0.01 then
 		return 4
-	elseif roll < 0.06 then
+	elseif roll &lt; 0.06 then
 		return 3
-	elseif roll < 0.22 then
+	elseif roll &lt; 0.22 then
 		return 2
 	end
 	return 1
@@ -403,10 +404,10 @@ end
 
 local function isInRiver(position)
 	for _, river in ipairs(RIVERS) do
-		if position.X > river.x1 and position.X < river.x2 then
+		if position.X &gt; river.x1 and position.X &lt; river.x2 then
 			for _, bridgeZ in ipairs(river.bridges) do
-				if math.abs(position.Z - bridgeZ) < 6
-					and position.Y > 1.2 then
+				if math.abs(position.Z - bridgeZ) &lt; 6
+					and position.Y &gt; 1.2 then
 					return false -- 橋の上
 				end
 			end
@@ -425,7 +426,7 @@ local function nearNest(x, z, distance)
 	for _, spot in ipairs(HIDDEN_CENTERS) do
 		local dx = x - spot.x
 		local dz = z - spot.z
-		if dx * dx + dz * dz < (distance + 12) ^ 2 then
+		if dx * dx + dz * dz &lt; (distance + 12) ^ 2 then
 			return true
 		end
 	end
@@ -433,7 +434,7 @@ local function nearNest(x, z, distance)
 		for _, nestDef in ipairs(zone.nests) do
 			local dx = x - zone.x
 			local dz = z - nestDef.z
-			if dx * dx + dz * dz < distance * distance then
+			if dx * dx + dz * dz &lt; distance * distance then
 				return true
 			end
 		end
@@ -443,7 +444,7 @@ end
 
 local function nearRiver(x)
 	for _, river in ipairs(RIVERS) do
-		if x > river.x1 - 14 and x < river.x2 + 14 then
+		if x &gt; river.x1 - 14 and x &lt; river.x2 + 14 then
 			return true
 		end
 	end
@@ -454,7 +455,7 @@ local rng = Random.new(20261224)
 local function scatter(count, makeOne)
 	local placed = 0
 	local attempts = 0
-	while placed < count and attempts < count * 30 do
+	while placed &lt; count and attempts &lt; count * 30 do
 		attempts = attempts + 1
 		local x = rng:NextNumber(30, 820)
 		local z = rng:NextNumber(-100, 100)
@@ -568,12 +569,12 @@ end
 local function activateSlots(base, count)
 	for index = 1, 24 do
 		local slot = base.slots[index]
-		if index <= count and not slot.pad then
+		if index &lt;= count and not slot.pad then
 			slot.pad = makePart("Slot", Vector3.new(6, 0.5, 6),
 				slotPosition(base, index), Color3.fromRGB(255, 255, 255),
 				base.model)
 			slot.active = true
-		elseif index > count and slot.pad then
+		elseif index &gt; count and slot.pad then
 			slot.pad:Destroy()
 			slot.pad = nil
 			slot.active = false
@@ -932,11 +933,11 @@ local function spawnNestEgg(nest)
 	nest.kanji = nil -- 中身は盗んだ人の「ほしい文字」で重み付けして決める
 	-- 卵の色と大きさでレア度だけ何となく分かる。中身は表示しない
 	local scale = def.eggScale or 1
-	if def.income >= 250 then
+	if def.income &gt;= 250 then
 		scale = math.max(scale, 1.35)
-	elseif def.income >= 90 then
+	elseif def.income &gt;= 90 then
 		scale = math.max(scale, 1.2)
-	elseif def.income >= 30 then
+	elseif def.income &gt;= 30 then
 		scale = math.max(scale, 1.1)
 	end
 	nest.eggScale = scale
@@ -1282,7 +1283,7 @@ for _, gate in ipairs(GATES) do
 	barrier.Material = Enum.Material.Neon
 	barrier:SetAttribute("GateIndex", gate.index)
 	for z = -100, 100, 25 do
-		if math.abs(z) > 12 then
+		if math.abs(z) &gt; 12 then
 			makePart("GatePost", Vector3.new(1.4, 7, 1.4),
 				Vector3.new(gate.x, 3.5, z), Color3.fromRGB(150, 55, 50),
 				world)
@@ -1329,7 +1330,7 @@ task.spawn(function()
 				local x = root.Position.X
 				if state.prevX then
 					for _, gate in ipairs(GATES) do
-						if state.prevX <= gate.x and x > gate.x
+						if state.prevX &lt;= gate.x and x &gt; gate.x
 							and not gateUnlocked(player, gate) then
 							root.CFrame = CFrame.new(gate.x - 4,
 								math.max(root.Position.Y, 4),
@@ -1337,7 +1338,7 @@ task.spawn(function()
 							x = gate.x - 4
 							local now = os.clock()
 							if not state.gateAnnounceAt
-								or now - state.gateAnnounceAt > 6 then
+								or now - state.gateAnnounceAt &gt; 6 then
 								state.gateAnnounceAt = now
 								announce(player,
 									"⛩️ 門が開かない…合言葉がいるみたい")
@@ -1378,11 +1379,11 @@ local function neededChars(player)
 				counts[char] = (counts[char] or 0) + 1
 			end
 			for char, count in pairs(counts) do
-				if (owned[char] or 0) < count then
+				if (owned[char] or 0) &lt; count then
 					table.insert(missing, char)
 				end
 			end
-			if not bestMissing or #missing < #bestMissing then
+			if not bestMissing or #missing &lt; #bestMissing then
 				bestMissing = missing
 			end
 		end
@@ -1431,7 +1432,7 @@ local function pickEggChar(player, candidates)
 	local picked = candidates[#candidates]
 	for i, candidate in ipairs(candidates) do
 		roll = roll - weights[i]
-		if roll <= 0 then
+		if roll &lt;= 0 then
 			picked = candidate
 			break
 		end
@@ -1530,11 +1531,11 @@ task.spawn(function()
 					-- 廃屋の中は守り手が入れない。入口で待つ
 					local shelter = nest.def.shelter
 					local inShelter = shelter
-						and root.Position.X > shelter.minX
-						and root.Position.X < shelter.maxX
-						and root.Position.Z > shelter.minZ
-						and root.Position.Z < shelter.maxZ
-						and root.Position.Y < 13
+						and root.Position.X &gt; shelter.minX
+						and root.Position.X &lt; shelter.maxX
+						and root.Position.Z &gt; shelter.minZ
+						and root.Position.Z &lt; shelter.maxZ
+						and root.Position.Y &lt; 13
 					if inShelter then
 						targetPosition = shelter.wait
 					end
@@ -1543,7 +1544,7 @@ task.spawn(function()
 							nest.def.guardY, targetPosition.Z)
 					end
 					if not inShelter
-						and (body.Position - root.Position).Magnitude < 5 then
+						and (body.Position - root.Position).Magnitude &lt; 5 then
 						local caught = nest.target
 						endCarry(caught, false)
 						announce(caught, "捕まっちゃった！卵を落としちゃった…")
@@ -1560,7 +1561,7 @@ task.spawn(function()
 			end
 
 			local offset = targetPosition - body.Position
-			if offset.Magnitude > 0.5 then
+			if offset.Magnitude &gt; 0.5 then
 				local step = math.min(speed * deltaTime, offset.Magnitude)
 				local newPosition = body.Position + offset.Unit * step
 				guard:PivotTo(CFrame.lookAt(newPosition,
@@ -1573,7 +1574,7 @@ task.spawn(function()
 			local character = player.Character
 			local root = character
 				and character:FindFirstChild("HumanoidRootPart")
-			if root and root.Position.X < SAFE_X then
+			if root and root.Position.X &lt; SAFE_X then
 				endCarry(player, true)
 			end
 		end
@@ -1614,6 +1615,7 @@ local function makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 	local center = slot.pad.Position + Vector3.new(0, height / 2 + 0.3, 0)
 	local model = Instance.new("Model")
 	model.Name = "Kanji_" .. char
+	model:SetAttribute("BoardFallback", true)
 	model.Parent = world
 	local dark = Color3.new(color.R * 0.55, color.G * 0.55, color.B * 0.6)
 	local light = Color3.new(
@@ -1622,11 +1624,11 @@ local function makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 		math.min(1, color.B * 1.15 + 0.08))
 	local layers = {
 		{ size = Vector3.new(width + 0.7, height + 0.7, 0.5),
-			offset = -0.55, color = dark, face = Enum.NormalId.Back },
+			offset = -0.55, color = dark, face = Enum.NormalId.Front },
 		{ size = Vector3.new(width, height, 0.7),
 			offset = 0, color = color, face = nil },
 		{ size = Vector3.new(width - 0.5, height - 0.5, 0.5),
-			offset = 0.55, color = light, face = Enum.NormalId.Front },
+			offset = 0.55, color = light, face = Enum.NormalId.Back },
 	}
 	for _, layer in ipairs(layers) do
 		local part = Instance.new("Part")
@@ -1649,14 +1651,20 @@ local function makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 			text.BackgroundTransparency = 1
 			text.Font = Enum.Font.SourceSansBold
 			text.TextScaled = true
-			text.TextColor3 = Color3.fromRGB(40, 40, 60)
-			text.TextStrokeColor3 = Color3.fromRGB(255, 255, 255)
+			local luminance = 0.299 * layer.color.R
+				+ 0.587 * layer.color.G + 0.114 * layer.color.B
+			text.TextColor3 = luminance &gt; 0.55
+				and Color3.fromRGB(35, 35, 55)
+				or Color3.fromRGB(255, 255, 255)
+			text.TextStrokeColor3 = luminance &gt; 0.55
+				and Color3.fromRGB(255, 255, 255)
+				or Color3.fromRGB(35, 35, 55)
 			text.TextStrokeTransparency = 0.55
 			text.Text = char
 			text.Parent = surface
 		end
 	end
-	if glow or (sizeTier or 1) >= 3 then
+	if glow or (sizeTier or 1) &gt;= 3 then
 		local pointLight = Instance.new("PointLight")
 		pointLight.Color = Color3.fromRGB(255, 220, 100)
 		pointLight.Range = 16
@@ -2080,8 +2088,14 @@ HTJrOj4aP/9WvPvPn1zmpQxqZai2cpzCrQpxU/5dhI6+kVOdoyx4tIBJoZyKoqCwbEsUW/I3J8OErzP7
 sNXdg+Uk9ixyK6P0h2dQcy4Ymnez+yBhoBLhCC7ZdWH8gEhg9kAkVWDpuA4s+1jbHp2hOcO0XO+nPZGpDxY2i+KpRJrSxoZ/cXpN
 5A==
 ]]
-local glyphTemplates = {} -- コードポイント -> {part, width, height}
+local glyphTemplates = {} -- コードポイント -&gt; {part, width, height}
 local glyphMeshFailed = false
+local glyphMeshReady = false
+local glyphMeshError = nil
+local upgradeBoardBodies = nil -- 後で定義（生成完了時に板文字を置き換える）
+local glyphTemplateFolder = Instance.new("Folder")
+glyphTemplateFolder.Name = "GlyphTemplates"
+glyphTemplateFolder.Parent = game:GetService("ServerStorage")
 
 local function decodeGlyphData()
 	local cleaned = string.gsub(GLYPH_DATA_B64, "%s", "")
@@ -2181,7 +2195,9 @@ local function buildGlyphTemplate(glyph)
 	part.Name = "CharMesh"
 	part.Anchored = true
 	part.CanCollide = false
+	part.DoubleSided = true
 	part.Material = Enum.Material.SmoothPlastic
+	part.Parent = glyphTemplateFolder
 	return part
 end
 
@@ -2189,6 +2205,7 @@ task.spawn(function()
 	local ok, data = pcall(decodeGlyphData)
 	if not ok then
 		glyphMeshFailed = true
+		glyphMeshError = tostring(data)
 		warn("[文字を盗め] 立体文字データの復元に失敗。板文字で表示します: "
 			.. tostring(data))
 		return
@@ -2203,13 +2220,24 @@ task.spawn(function()
 			made = made + (1)
 		else
 			glyphMeshFailed = true
+			glyphMeshError = tostring(part)
 			warn("[文字を盗め] 立体文字の生成に失敗（Mesh / Image APIsが"
 				.. "無効の可能性）。板文字で表示します: " .. tostring(part))
 			break
 		end
 	end
-	if not glyphMeshFailed then
+	if glyphMeshFailed then
+		for _, player in ipairs(Players:GetPlayers()) do
+			announce(player, "⚠ 立体文字の生成に失敗（板文字で表示中）: "
+				.. string.sub(tostring(glyphMeshError), 1, 120))
+		end
+	else
+		glyphMeshReady = true
 		print("[文字を盗め] 立体文字テンプレート生成完了: " .. made .. "文字")
+		while not upgradeBoardBodies do
+			task.wait(0.1)
+		end
+		upgradeBoardBodies()
 	end
 end)
 
@@ -2234,11 +2262,11 @@ local function makeMeshBody(slot, char, color, glow, sizeTier)
 	local totalWidth = 0
 	local maxHeight = 0
 	for i, template in ipairs(glyphs) do
-		totalWidth = totalWidth + (template.width + (i > 1 and spacing or 0))
+		totalWidth = totalWidth + (template.width + (i &gt; 1 and spacing or 0))
 		maxHeight = math.max(maxHeight, template.height)
 	end
 	local maxWidth = 11 * tier.scale
-	if totalWidth * glyphScale > maxWidth then
+	if totalWidth * glyphScale &gt; maxWidth then
 		glyphScale = maxWidth / totalWidth
 	end
 	local model = Instance.new("Model")
@@ -2248,6 +2276,7 @@ local function makeMeshBody(slot, char, color, glow, sizeTier)
 	local cursorX = slot.pad.Position.X - totalWidth * glyphScale / 2
 	for _, template in ipairs(glyphs) do
 		local part = template.part:Clone()
+		part.DoubleSided = true
 		part.Size = template.part.Size * glyphScale
 		part.Color = color
 		if glow then
@@ -2259,7 +2288,7 @@ local function makeMeshBody(slot, char, color, glow, sizeTier)
 		part.Parent = model
 		cursorX = cursorX + ((template.width + spacing) * glyphScale)
 	end
-	if glow or (sizeTier or 1) >= 3 then
+	if glow or (sizeTier or 1) &gt;= 3 then
 		local pointLight = Instance.new("PointLight")
 		pointLight.Color = Color3.fromRGB(255, 220, 100)
 		pointLight.Range = 16
@@ -2282,6 +2311,25 @@ local function makeCharBody(slot, char, reading, income, color, glow, sizeTier)
 	return makeBoardBody(slot, char, reading, income, color, glow, sizeTier)
 end
 
+-- 生成完了前に置かれた板文字を、立体文字に置き換える
+upgradeBoardBodies = function()
+	for _, base in ipairs(bases) do
+		for _, slot in ipairs(base.slots) do
+			local pet = slot.pet
+			if pet and pet.body and pet.char
+				and pet.body:GetAttribute("BoardFallback") then
+				local ok, body = pcall(makeMeshBody, slot, pet.char,
+					pet.color or Color3.fromRGB(255, 255, 255),
+					pet.glow, pet.sizeTier)
+				if ok and body then
+					pet.body:Destroy()
+					pet.body = body
+				end
+			end
+		end
+	end
+end
+
 -- 組み合わせ結果などをスロットに直接置く
 function placeChar(base, slot, char, reading, baseIncome, color, glow, sizeTier)
 	sizeTier = sizeTier or rollSizeTier()
@@ -2291,7 +2339,7 @@ function placeChar(base, slot, char, reading, baseIncome, color, glow, sizeTier)
 	slot.pet = {
 		char = char, reading = reading, income = income,
 		baseIncome = baseIncome, sizeTier = sizeTier, sizeName = tier.name,
-		body = body, hatched = true,
+		body = body, hatched = true, color = color, glow = glow,
 	}
 	return slot.pet
 end
@@ -2330,7 +2378,7 @@ function placeKanji(player, source, kanji)
 	end
 	if not slot then
 		local state = playerState[player]
-		if state and #state.pendingEggs < 3 then
+		if state and #state.pendingEggs &lt; 3 then
 			table.insert(state.pendingEggs,
 				{ source = source, kanji = kanji })
 			announce(player,
@@ -2366,7 +2414,7 @@ function placeKanji(player, source, kanji)
 		egg:Destroy()
 		local pet = placeChar(base, slot, kanji[1], kanji[2], source.income,
 			source.color, false, slot.pet.sizeTier)
-		if pet.sizeTier >= 3 then
+		if pet.sizeTier &gt;= 3 then
 			announce(player, "✨ " .. pet.sizeName .. "な「" .. pet.char
 				.. "」が生まれた！💰" .. pet.income .. "/秒")
 		elseif pet.sizeTier == 2 then
@@ -2387,7 +2435,7 @@ task.spawn(function()
 						income = income + slot.pet.income
 					end
 				end
-				if income > 0 then
+				if income &gt; 0 then
 					addMoney(base.owner, income)
 				end
 			end
@@ -2454,7 +2502,7 @@ local function registerDiscovery(player, entry)
 			announce(player, "⛩️ 合言葉だ！門が開いた気がする…")
 		end)
 	end
-	if state.discoveredCount >= #COMBOS then
+	if state.discoveredCount &gt;= #COMBOS then
 		announce(player, "👑 図鑑コンプリート！称号「文字マスター」！")
 	else
 		announce(player, "✨ 新発見！「" .. entry.result .. "」図鑑 "
@@ -2508,7 +2556,7 @@ tryCombineRemote.OnServerInvoke = function(player, selectedIndices)
 	local state = playerState[player]
 	if not baseIndex or not state
 		or type(selectedIndices) ~= "table"
-		or #selectedIndices < 2 or #selectedIndices > 4 then
+		or #selectedIndices &lt; 2 or #selectedIndices &gt; 4 then
 		return { success = false, message = "文字を2〜4個選んでね" }
 	end
 	local base = bases[baseIndex]
@@ -2546,7 +2594,7 @@ tryCombineRemote.OnServerInvoke = function(player, selectedIndices)
 	end
 	local targetSlot = selectedSlots[1]
 	for _, slot in ipairs(selectedSlots) do
-		if slot.index < targetSlot.index then
+		if slot.index &lt; targetSlot.index then
 			targetSlot = slot
 		end
 	end
@@ -2561,9 +2609,9 @@ tryCombineRemote.OnServerInvoke = function(player, selectedIndices)
 		reading = entry.reading, income = pet.income, bonus = bonus,
 		message = "🎉 " .. table.concat(selectedChars, "＋") .. " ＝ 「"
 			.. entry.result .. "」（" .. entry.reading .. "）"
-			.. (pet.sizeTier > 1 and (pet.sizeName .. "！") or "")
+			.. (pet.sizeTier &gt; 1 and (pet.sizeName .. "！") or "")
 			.. "💰" .. pet.income .. "/秒"
-			.. (bonus > 0 and (" 発見ボーナス 💰" .. bonus) or ""),
+			.. (bonus &gt; 0 and (" 発見ボーナス 💰" .. bonus) or ""),
 	}
 end
 
@@ -2638,7 +2686,7 @@ fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
 	local materialSize = math.max(selectedSlots[1].pet.sizeTier or 1,
 		selectedSlots[2].pet.sizeTier or 1)
 	local entry = findCombo(selectedChars)
-	local jackpot = math.random() < FUSION_JACKPOT_RATE
+	local jackpot = math.random() &lt; FUSION_JACKPOT_RATE
 
 	-- 素材を消費して1つにする（枠が1つ空く）
 	for _, slot in ipairs(selectedSlots) do
@@ -2647,11 +2695,11 @@ fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
 		end
 		slot.pet = nil
 	end
-	local targetSlot = selectedSlots[1].index < selectedSlots[2].index
+	local targetSlot = selectedSlots[1].index &lt; selectedSlots[2].index
 		and selectedSlots[1] or selectedSlots[2]
 	-- 大きい素材の合体は、たまに大きさを引き継ぐ
 	local sizeTier = rollSizeTier()
-	if materialSize > sizeTier and math.random() < 0.35 then
+	if materialSize &gt; sizeTier and math.random() &lt; 0.35 then
 		sizeTier = materialSize
 	end
 
@@ -2673,11 +2721,11 @@ fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
 		isNew, bonus = registerDiscovery(player, entry)
 	else
 		-- 外れても必ず生まれる。素材の格に応じた結果を抽選する
-		local gradeUp = math.random() < 0.12
+		local gradeUp = math.random() &lt; 0.12
 		local ceiling = materialIncome * (gradeUp and 3 or 1.6)
 		local pool = {}
 		for _, candidate in ipairs(COMBOS) do
-			if candidate.income <= ceiling then
+			if candidate.income &lt;= ceiling then
 				table.insert(pool, candidate)
 			end
 		end
@@ -2695,7 +2743,7 @@ fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
 		local picked = pool[#pool]
 		for i, candidate in ipairs(pool) do
 			roll = roll - weights[i]
-			if roll <= 0 then
+			if roll &lt;= 0 then
 				picked = candidate
 				break
 			end
@@ -2724,9 +2772,9 @@ fuseCharsRemote.OnServerInvoke = function(player, selectedIndices)
 		income = pet.income, bonus = bonus,
 		message = "✨ 合体！ " .. table.concat(selectedChars, "＋")
 			.. " ＝ 「" .. resultChar .. "」（" .. resultReading .. "）"
-			.. (pet.sizeTier > 1 and (pet.sizeName .. "！") or "")
+			.. (pet.sizeTier &gt; 1 and (pet.sizeName .. "！") or "")
 			.. "💰" .. pet.income .. "/秒"
-			.. (bonus > 0 and (" 発見ボーナス 💰" .. bonus) or "") }
+			.. (bonus &gt; 0 and (" 発見ボーナス 💰" .. bonus) or "") }
 end
 
 -- 図鑑（未発見の答えは送らない）
@@ -2808,7 +2856,7 @@ buyItemRemote.OnServerInvoke = function(player, kind)
 			message = defName .. " は最大までアップ済み！",
 			state = getShopState(player) }
 	end
-	if money.Value < price then
+	if money.Value &lt; price then
 		return { success = false,
 			message = "💰 お金が足りない… " .. defName .. " は " .. price
 				.. "円（あと " .. (price - money.Value) .. "円）",
@@ -2933,7 +2981,7 @@ task.spawn(function()
 			local character = player.Character
 			local root = character
 				and character:FindFirstChild("HumanoidRootPart")
-			if root and (root.Position - Vector3.new(-45, 0, 100)).Magnitude < 45 then
+			if root and (root.Position - Vector3.new(-45, 0, 100)).Magnitude &lt; 45 then
 				announce(player, "おじさん：「" .. line .. "」")
 			end
 		end
@@ -3018,10 +3066,10 @@ task.spawn(function()
 				local onTreadmill = nil
 				for _, base in ipairs(bases) do
 					local treadmill = base.treadmill
-					if root.Position.X > -12.5 and root.Position.X < -0.5
-						and math.abs(root.Position.Z - treadmill.centerZ) < 2.8
-						and root.Position.Y > 0.5
-						and root.Position.Y < 7 then
+					if root.Position.X &gt; -12.5 and root.Position.X &lt; -0.5
+						and math.abs(root.Position.Z - treadmill.centerZ) &lt; 2.8
+						and root.Position.Y &gt; 0.5
+						and root.Position.Y &lt; 7 then
 						onTreadmill = treadmill
 						treadmill.runner = player
 						break
@@ -3038,16 +3086,16 @@ task.spawn(function()
 						+ deltaTime * multiplier
 					local afterLevel = math.floor(
 						state.training / POINTS_PER_LEVEL)
-					if afterLevel > beforeLevel then
+					if afterLevel &gt; beforeLevel then
 						applySpeed(player)
 						trainingPopup(player, "🏃 速さLv" .. afterLevel .. "！")
-					elseif state.popupAcc >= multiplier * 2 then
+					elseif state.popupAcc &gt;= multiplier * 2 then
 						trainingPopup(player,
 							"+" .. math.floor(state.popupAcc) .. "点")
 						state.popupAcc = 0
 					end
 					-- 止まって乗っていたら、モニターを向いて走る動き
-					if humanoid.MoveDirection.Magnitude < 0.1 then
+					if humanoid.MoveDirection.Magnitude &lt; 0.1 then
 						root.CFrame = CFrame.lookAt(root.Position,
 							root.Position + Vector3.new(10, 0, 0))
 						local track = getRunTrack(player, character)
@@ -3087,7 +3135,7 @@ task.spawn(function()
 				+ (treadmill.runner and 6 or 0)
 			for _, stripe in ipairs(treadmill.stripes) do
 				local x = stripe.Position.X - beltSpeed * deltaTime
-				if x < -12.5 then
+				if x &lt; -12.5 then
 					x = x + 12
 				end
 				stripe.Position = Vector3.new(x, stripe.Position.Y,
@@ -3099,6 +3147,12 @@ end)
 
 -- ===== プレイヤーが入る・出る =====
 Players.PlayerAdded:Connect(function(player)
+	task.delay(3, function()
+		if glyphMeshFailed and player.Parent then
+			announce(player, "⚠ 立体文字の生成に失敗（板文字で表示中）: "
+				.. string.sub(tostring(glyphMeshError), 1, 120))
+		end
+	end)
 	playerState[player] = {
 		training = 0, shoe = 0, machine = 1, expand = 0,
 		omamori = 0, pity = 0, pendingEggs = {},
@@ -3179,7 +3233,7 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 	playerState[player] = nil
 end)
-]]></ProtectedString>
+</ProtectedString>
 			</Properties>
 		</Item>
 	</Item>
@@ -3194,8 +3248,8 @@ end)
 			<Item class="LocalScript" referent="RBX5">
 				<Properties>
 					<string name="Name">MojiClient</string>
-					<ProtectedString name="Source"><![CDATA[-- 文字を盗め！ v4（画面側）
--- 置き場所: StarterPlayer > StarterPlayerScripts に LocalScript を作って、この中身を貼る
+					<ProtectedString name="Source">-- 文字を盗め！ v4（画面側）
+-- 置き場所: StarterPlayer &gt; StarterPlayerScripts に LocalScript を作って、この中身を貼る
 -- お金・速さの表示、組み合わせ台、図鑑、お店、門の結界、アナウンスを出します。
 
 local Players = game:GetService("Players")
@@ -3388,7 +3442,7 @@ local function makeDragScrollable(child, frame)
 			local dy = input.Position.Y - lastY
 			lastY = input.Position.Y
 			moved = moved + math.abs(dy)
-			if moved > 8 then
+			if moved &gt; 8 then
 				child:SetAttribute("DraggedAt", os.clock())
 				local maxY = math.max(0,
 					frame.AbsoluteCanvasSize.Y - frame.AbsoluteWindowSize.Y)
@@ -3406,7 +3460,7 @@ end
 
 local function wasDragged(child)
 	local at = child:GetAttribute("DraggedAt")
-	return at ~= nil and os.clock() - at < 0.3
+	return at ~= nil and os.clock() - at &lt; 0.3
 end
 
 -- ===== 組み合わせ台パネル =====
@@ -3550,7 +3604,7 @@ local function refreshBench()
 					end
 				end
 				pendingAction = nil
-				if #selected >= 4 then
+				if #selected &gt;= 4 then
 					resultLabel.Text = "選べるのは4個までだよ"
 					return
 				end
@@ -3566,7 +3620,7 @@ local tryButton = makeButton(benchPanel, UDim2.new(0.30, 0, 0, 48),
 	UDim2.new(0.03, 0, 1, -112), "🧪 ためす！",
 	Color3.fromRGB(90, 180, 90))
 tryButton.MouseButton1Click:Connect(function()
-	if #selected < 2 then
+	if #selected &lt; 2 then
 		resultLabel.Text = "文字を2個以上選んでね"
 		return
 	end
@@ -3691,7 +3745,7 @@ local function refreshZukan()
 	if not ok or not data then
 		return
 	end
-	local percent = data.total > 0
+	local percent = data.total &gt; 0
 		and math.floor(data.discoveredCount / data.total * 100) or 0
 	zukanTitle.Text = "📖 組み合わせ図鑑 " .. data.discoveredCount
 		.. "/" .. data.total .. "（" .. percent .. "%）"
@@ -3779,7 +3833,7 @@ shopMessage.Parent = shopPanel
 -- （スマホ横画面でも4行とメッセージが収まるように）
 local function layoutShopRows()
 	local panelHeight = shopPanel.AbsoluteSize.Y
-	if panelHeight <= 0 then
+	if panelHeight &lt;= 0 then
 		return
 	end
 	local top = 100
@@ -3853,7 +3907,7 @@ local function refreshShop(state)
 			row.button.BackgroundColor3 = Color3.fromRGB(170, 170, 180)
 		else
 			row.button.Text = "買う\n💰" .. item.price .. "円"
-			if state.money >= item.price then
+			if state.money &gt;= item.price then
 				row.button.BackgroundColor3 = Color3.fromRGB(90, 180, 90)
 			else
 				row.button.BackgroundColor3 = Color3.fromRGB(190, 170, 140)
@@ -3911,7 +3965,7 @@ zukanButton.MouseButton1Click:Connect(openZukan)
 
 local shopButton = makeIconButton(204, "🛒", Color3.fromRGB(230, 160, 60))
 shopButton.MouseButton1Click:Connect(openShop)
-]]></ProtectedString>
+</ProtectedString>
 				</Properties>
 			</Item>
 		</Item>
