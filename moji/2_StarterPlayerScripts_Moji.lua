@@ -1,4 +1,4 @@
--- 文字を盗め！ v7（画面側）
+-- 文字を盗め！ v8（画面側）
 -- 置き場所: StarterPlayer > StarterPlayerScripts に LocalScript を作って、この中身を貼る
 -- お金・速さの表示、組み合わせ台、図鑑、お店、門の結界、アナウンスを出します。
 
@@ -238,7 +238,7 @@ slotFrame.BorderSizePixel = 0
 slotFrame.Parent = benchPanel
 addCorner(slotFrame, 12)
 local slotLayout = Instance.new("UIGridLayout")
-slotLayout.CellSize = UDim2.new(0, 64, 0, 48)
+slotLayout.CellSize = UDim2.new(0, 76, 0, 60)
 slotLayout.CellPadding = UDim2.new(0, 6, 0, 6)
 slotLayout.Parent = slotFrame
 setupScroll(slotFrame, slotLayout)
@@ -290,7 +290,7 @@ local function refreshSelection()
 		end
 		if order then
 			button.BackgroundColor3 = Color3.fromRGB(255, 160, 60)
-			button.Text = order .. "番目\n" .. (slotChars[index] or "?")
+			button.Text = order .. "番目 " .. (button:GetAttribute("BaseText") or "?")
 		else
 			button.BackgroundColor3 = Color3.fromRGB(150, 120, 220)
 			button.Text = button:GetAttribute("BaseText") or "?"
@@ -330,7 +330,7 @@ local function refreshBench()
 			or Color3.fromRGB(180, 180, 180)
 		button.TextColor3 = Color3.fromRGB(255, 255, 255)
 		button.Font = Enum.Font.SourceSansBold
-		button.TextSize = 22
+		button.TextSize = 19
 		button.TextWrapped = true
 		makeDragScrollable(button, slotFrame)
 		local baseText = slot.char
@@ -458,7 +458,7 @@ discardButton.MouseButton1Click:Connect(function()
 	sellOrDiscard("discard")
 end)
 
-local clearButton = makeButton(benchPanel, UDim2.new(0.28, 0, 0, 40),
+local clearButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
 	UDim2.new(0.03, 0, 1, -42), "選びなおす",
 	Color3.fromRGB(160, 160, 170))
 clearButton.MouseButton1Click:Connect(function()
@@ -564,15 +564,15 @@ local function openPicker(mode)
 	pickerPanel.Visible = true
 end
 
-local giftButton = makeButton(benchPanel, UDim2.new(0.32, 0, 0, 40),
-	UDim2.new(0.33, 0, 1, -42), "🎁 あげる",
+local giftButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
+	UDim2.new(0.27, 0, 1, -42), "🎁 あげる",
 	Color3.fromRGB(240, 130, 170))
 giftButton.MouseButton1Click:Connect(function()
 	openPicker("gift")
 end)
 
-local tradeButton = makeButton(benchPanel, UDim2.new(0.32, 0, 0, 40),
-	UDim2.new(0.67, 0, 1, -42), "🔁 こうかん",
+local tradeButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
+	UDim2.new(0.51, 0, 1, -42), "🔁 こうかん",
 	Color3.fromRGB(80, 180, 200))
 tradeButton.MouseButton1Click:Connect(function()
 	openPicker("trade")
@@ -606,7 +606,7 @@ offerList.BorderSizePixel = 0
 offerList.Parent = offerPanel
 addCorner(offerList, 12)
 local offerLayout = Instance.new("UIGridLayout")
-offerLayout.CellSize = UDim2.new(0, 64, 0, 48)
+offerLayout.CellSize = UDim2.new(0, 76, 0, 60)
 offerLayout.CellPadding = UDim2.new(0, 6, 0, 6)
 offerLayout.Parent = offerList
 setupScroll(offerList, offerLayout)
@@ -716,7 +716,7 @@ tradeOfferRemote.OnClientEvent:Connect(function(offer)
 					button.BackgroundColor3 = Color3.fromRGB(150, 120, 220)
 					button.TextColor3 = Color3.fromRGB(255, 255, 255)
 					button.Font = Enum.Font.SourceSansBold
-					button.TextSize = 22
+					button.TextSize = 19
 					button.TextWrapped = true
 					button.Text = slot.char
 						.. (slot.sizeName and slot.sizeName ~= "ふつう"
@@ -819,8 +819,8 @@ local function openZukan()
 end
 
 -- 組み合わせ台パネルから図鑑を開くボタン
-local benchZukanButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 40),
-	UDim2.new(0.51, 0, 1, -42), "📖 図鑑",
+local benchZukanButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
+	UDim2.new(0.75, 0, 1, -42), "📖 図鑑",
 	Color3.fromRGB(90, 140, 220))
 benchZukanButton.MouseButton1Click:Connect(openZukan)
 
@@ -837,6 +837,17 @@ shopMoneyLabel.TextColor3 = Color3.fromRGB(80, 60, 110)
 shopMoneyLabel.Text = ""
 shopMoneyLabel.Parent = shopPanel
 
+local shopList = Instance.new("ScrollingFrame")
+shopList.Size = UDim2.new(1, -32, 1, -164)
+shopList.Position = UDim2.new(0, 16, 0, 100)
+shopList.BackgroundTransparency = 1
+shopList.BorderSizePixel = 0
+shopList.Parent = shopPanel
+local shopLayout = Instance.new("UIListLayout")
+shopLayout.Padding = UDim.new(0, 8)
+shopLayout.Parent = shopList
+setupScroll(shopList, shopLayout)
+
 local shopRows = {} -- [kind] = { label, button }
 local shopMessage = Instance.new("TextLabel")
 shopMessage.Size = UDim2.new(1, -32, 0, 44)
@@ -849,31 +860,10 @@ shopMessage.TextColor3 = Color3.fromRGB(180, 90, 20)
 shopMessage.Text = ""
 shopMessage.Parent = shopPanel
 
--- お店の行はパネルの高さに合わせて縮める
--- （スマホ横画面でも4行とメッセージが収まるように）
+-- お店の行はスクロール一覧の中に固定高さで並べる
+-- （スマホ横画面でもスクロールで全部見える）
 local function layoutShopRows()
-	local panelHeight = shopPanel.AbsoluteSize.Y
-	if panelHeight <= 0 then
-		return
-	end
-	local top = 100
-	local available = (panelHeight - 64) - top
-	local rowCount = 0
-	for _ in pairs(shopRows) do
-		rowCount = rowCount + 1
-	end
-	rowCount = math.max(rowCount, 1)
-	local rowHeight = math.clamp(
-		(available - (rowCount - 1) * 8) / rowCount, 34, 76)
-	for _, row in pairs(shopRows) do
-		local y = top + (row.index - 1) * (rowHeight + 8)
-		row.label.Position = UDim2.new(0, 16, 0, y)
-		row.label.Size = UDim2.new(1, -210, 0, rowHeight)
-		row.button.Position = UDim2.new(1, -186, 0, y)
-		row.button.Size = UDim2.new(0, 170, 0, rowHeight)
-	end
 end
-shopPanel:GetPropertyChangedSignal("AbsoluteSize"):Connect(layoutShopRows)
 
 local function refreshShop(state)
 	if not state then
@@ -890,20 +880,25 @@ local function refreshShop(state)
 	for rowIndex, item in ipairs(state.items) do
 		local row = shopRows[item.kind]
 		if not row then
-			local y = 100 + (rowIndex - 1) * 84
+			local rowFrame = Instance.new("Frame")
+			rowFrame.Size = UDim2.new(1, -16, 0, 76)
+			rowFrame.BackgroundTransparency = 1
+			rowFrame.LayoutOrder = rowIndex
+			rowFrame.Parent = shopList
 			local label = Instance.new("TextLabel")
-			label.Size = UDim2.new(1, -210, 0, 76)
-			label.Position = UDim2.new(0, 16, 0, y)
+			label.Size = UDim2.new(1, -186, 0, 76)
+			label.Position = UDim2.new(0, 0, 0, 0)
 			label.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
 			label.Font = Enum.Font.SourceSansBold
 			label.TextSize = 21
 			label.TextWrapped = true
 			label.TextXAlignment = Enum.TextXAlignment.Left
 			label.TextColor3 = Color3.fromRGB(60, 50, 80)
-			label.Parent = shopPanel
+			label.Parent = rowFrame
 			addCorner(label, 12)
-			local button = makeButton(shopPanel, UDim2.new(0, 170, 0, 76),
-				UDim2.new(1, -186, 0, y), "買う",
+			makeDragScrollable(label, shopList)
+			local button = makeButton(rowFrame, UDim2.new(0, 170, 0, 76),
+				UDim2.new(1, -170, 0, 0), "買う",
 				Color3.fromRGB(90, 180, 90))
 			local kind = item.kind
 			button.MouseButton1Click:Connect(function()
