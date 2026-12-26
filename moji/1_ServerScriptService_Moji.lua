@@ -3536,7 +3536,9 @@ task.spawn(function()
 				local onTreadmill = nil
 				for _, base in ipairs(bases) do
 					local treadmill = base.treadmill
-					if root.Position.X > -12.5 and root.Position.X < -0.5
+					-- 自分の基地のマシンだけ使える（他人のマシンでは鍛えられない）
+					if base.owner == player
+						and root.Position.X > -12.5 and root.Position.X < -0.5
 						and math.abs(root.Position.Z - treadmill.centerZ) < 2.8
 						and root.Position.Y > 0.5
 						and root.Position.Y < 7 then
