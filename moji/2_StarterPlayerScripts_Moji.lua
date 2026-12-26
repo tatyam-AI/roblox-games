@@ -1,4 +1,4 @@
--- 文字を盗め！ v4（画面側）
+-- 文字を盗め！ v7（画面側）
 -- 置き場所: StarterPlayer > StarterPlayerScripts に LocalScript を作って、この中身を貼る
 -- お金・速さの表示、組み合わせ台、図鑑、お店、門の結界、アナウンスを出します。
 
@@ -22,6 +22,9 @@ local buyItemRemote = remotes:WaitForChild("BuyItem")
 local openShopRemote = remotes:WaitForChild("OpenShop")
 local getGateStateRemote = remotes:WaitForChild("GetGateState")
 local openGateRemote = remotes:WaitForChild("OpenGate")
+local tradeRequestRemote = remotes:WaitForChild("TradeRequest")
+local tradeOfferRemote = remotes:WaitForChild("TradeOffer")
+local tradeRespondRemote = remotes:WaitForChild("TradeRespond")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "MojiGui"
@@ -224,7 +227,7 @@ benchInfo.Font = Enum.Font.SourceSansBold
 benchInfo.TextSize = 19
 benchInfo.TextXAlignment = Enum.TextXAlignment.Left
 benchInfo.TextColor3 = Color3.fromRGB(80, 60, 110)
-benchInfo.Text = "2〜4個でためす／2個で合体／1個で売る・捨てる"
+benchInfo.Text = "2〜4個ためす／2個合体／1個売る・捨てる・あげる・こうかん"
 benchInfo.Parent = benchPanel
 
 local slotFrame = Instance.new("ScrollingFrame")
@@ -303,7 +306,7 @@ local function refreshBench()
 		resultLabel.Text = "読み込みに失敗しちゃった。もう一度開いてね"
 		return
 	end
-	benchInfo.Text = "2〜4個でためす／2個で合体／1個で売る・捨てる　図鑑 "
+	benchInfo.Text = "2〜4個ためす／2個合体／1個売る・捨てる・あげる・こうかん　図鑑 "
 		.. state.discoveredCount .. "/" .. state.totalCombos
 	for _, child in ipairs(slotFrame:GetChildren()) do
 		if child:IsA("TextButton") then
@@ -455,7 +458,7 @@ discardButton.MouseButton1Click:Connect(function()
 	sellOrDiscard("discard")
 end)
 
-local clearButton = makeButton(benchPanel, UDim2.new(0.46, 0, 0, 40),
+local clearButton = makeButton(benchPanel, UDim2.new(0.28, 0, 0, 40),
 	UDim2.new(0.03, 0, 1, -42), "選びなおす",
 	Color3.fromRGB(160, 160, 170))
 clearButton.MouseButton1Click:Connect(function()
@@ -480,6 +483,261 @@ task.spawn(function()
 			refreshBench()
 		end
 	end
+end)
+
+
+-- ===== あげる・こうかん =====
+-- 台で1個選んで相手を選ぶと申し込みが届く。
+-- 受けた側はポップアップで承諾／断る。こうかんは自分の文字も選ぶ。
+local tradeMode = nil -- "gift" / "trade"
+local tradeIndex = nil
+
+local pickerPanel, pickerTitle = makePanel("相手を選んでね")
+local pickerList = Instance.new("ScrollingFrame")
+pickerList.Size = UDim2.new(1, -32, 1, -84)
+pickerList.Position = UDim2.new(0, 16, 0, 66)
+pickerList.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
+pickerList.BorderSizePixel = 0
+pickerList.Parent = pickerPanel
+addCorner(pickerList, 12)
+local pickerLayout = Instance.new("UIListLayout")
+pickerLayout.Padding = UDim.new(0, 6)
+pickerLayout.Parent = pickerList
+setupScroll(pickerList, pickerLayout)
+
+local function openPicker(mode)
+	if #selected ~= 1 then
+		resultLabel.Text = (mode == "gift" and "あげる" or "こうかんする")
+			.. "文字を1個選んでね"
+		return
+	end
+	tradeMode = mode
+	tradeIndex = selected[1]
+	pickerTitle.Text = "「" .. (slotChars[tradeIndex] or "?") .. "」を"
+		.. (mode == "gift" and "あげる相手" or "こうかんする相手")
+	for _, child in ipairs(pickerList:GetChildren()) do
+		if child:IsA("TextButton") or child:IsA("TextLabel") then
+			child:Destroy()
+		end
+	end
+	local others = {}
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= player then
+			table.insert(others, other)
+		end
+	end
+	if #others == 0 then
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, -16, 0, 48)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.SourceSansBold
+		label.TextSize = 22
+		label.TextColor3 = Color3.fromRGB(120, 100, 140)
+		label.Text = "いま他の人がいないよ"
+		label.Parent = pickerList
+	end
+	for _, other in ipairs(others) do
+		local button = makeButton(pickerList, UDim2.new(1, -16, 0, 52),
+			UDim2.new(0, 0, 0, 0), "👤 " .. other.DisplayName,
+			Color3.fromRGB(90, 160, 220))
+		makeDragScrollable(button, pickerList)
+		button.MouseButton1Click:Connect(function()
+			if wasDragged(button) then
+				return
+			end
+			local ok, result = pcall(function()
+				return tradeRequestRemote:InvokeServer(
+					tradeMode, tradeIndex, other.UserId)
+			end)
+			pickerPanel.Visible = false
+			if ok and result then
+				resultLabel.Text = result.message
+				if result.success then
+					benchPanel.Visible = false
+					showAnnounce(result.message)
+				end
+			else
+				resultLabel.Text = "通信に失敗しちゃった。もう一度ためしてね"
+			end
+		end)
+	end
+	pickerPanel.Visible = true
+end
+
+local giftButton = makeButton(benchPanel, UDim2.new(0.32, 0, 0, 40),
+	UDim2.new(0.33, 0, 1, -42), "🎁 あげる",
+	Color3.fromRGB(240, 130, 170))
+giftButton.MouseButton1Click:Connect(function()
+	openPicker("gift")
+end)
+
+local tradeButton = makeButton(benchPanel, UDim2.new(0.32, 0, 0, 40),
+	UDim2.new(0.67, 0, 1, -42), "🔁 こうかん",
+	Color3.fromRGB(80, 180, 200))
+tradeButton.MouseButton1Click:Connect(function()
+	openPicker("trade")
+end)
+
+-- 申し込みポップアップ
+local offerPanel, offerTitle = makePanel("📨 申し込み")
+offerPanel.Size = UDim2.new(0.86, 0, 0.86, 0)
+local offerConstraint = offerPanel:FindFirstChildOfClass("UISizeConstraint")
+if offerConstraint then
+	offerConstraint.MaxSize = Vector2.new(600, 480)
+	offerConstraint.MinSize = Vector2.new(280, 260)
+end
+offerPanel.ZIndex = 10
+
+local offerText = Instance.new("TextLabel")
+offerText.Size = UDim2.new(1, -32, 0, 64)
+offerText.Position = UDim2.new(0, 16, 0, 58)
+offerText.BackgroundTransparency = 1
+offerText.Font = Enum.Font.SourceSansBold
+offerText.TextSize = 24
+offerText.TextWrapped = true
+offerText.TextColor3 = Color3.fromRGB(60, 40, 90)
+offerText.Parent = offerPanel
+
+local offerList = Instance.new("ScrollingFrame")
+offerList.Size = UDim2.new(1, -32, 1, -212)
+offerList.Position = UDim2.new(0, 16, 0, 126)
+offerList.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
+offerList.BorderSizePixel = 0
+offerList.Parent = offerPanel
+addCorner(offerList, 12)
+local offerLayout = Instance.new("UIGridLayout")
+offerLayout.CellSize = UDim2.new(0, 64, 0, 48)
+offerLayout.CellPadding = UDim2.new(0, 6, 0, 6)
+offerLayout.Parent = offerList
+setupScroll(offerList, offerLayout)
+
+local offerResult = Instance.new("TextLabel")
+offerResult.Size = UDim2.new(1, -32, 0, 28)
+offerResult.Position = UDim2.new(0, 16, 1, -84)
+offerResult.BackgroundTransparency = 1
+offerResult.Font = Enum.Font.SourceSansBold
+offerResult.TextSize = 20
+offerResult.TextWrapped = true
+offerResult.TextColor3 = Color3.fromRGB(180, 90, 20)
+offerResult.Parent = offerPanel
+
+local currentOffer = nil
+local offerReturnIndex = nil
+local offerButtons = {}
+
+local function refreshOfferSelection()
+	for index, button in pairs(offerButtons) do
+		if index == offerReturnIndex then
+			button.BackgroundColor3 = Color3.fromRGB(255, 160, 60)
+		else
+			button.BackgroundColor3 = Color3.fromRGB(150, 120, 220)
+		end
+	end
+end
+
+local function respondOffer(accept)
+	if not currentOffer then
+		offerPanel.Visible = false
+		return
+	end
+	if accept and currentOffer.mode == "trade" and not offerReturnIndex then
+		offerResult.Text = "交換に出す自分の文字を選んでね"
+		return
+	end
+	local ok, result = pcall(function()
+		return tradeRespondRemote:InvokeServer(
+			currentOffer.id, accept, offerReturnIndex)
+	end)
+	if not ok or not result then
+		offerResult.Text = "通信に失敗しちゃった。もう一度押してね"
+		return
+	end
+	if result.success then
+		currentOffer = nil
+		offerPanel.Visible = false
+		showAnnounce(result.message)
+	else
+		-- 基地がいっぱい等。期限内なら直して再承諾できる
+		offerResult.Text = result.message
+	end
+end
+
+local acceptButton = makeButton(offerPanel, UDim2.new(0.46, 0, 0, 46),
+	UDim2.new(0.03, 0, 1, -54), "✅ 承諾",
+	Color3.fromRGB(90, 180, 90))
+acceptButton.MouseButton1Click:Connect(function()
+	respondOffer(true)
+end)
+
+local declineButton = makeButton(offerPanel, UDim2.new(0.46, 0, 0, 46),
+	UDim2.new(0.51, 0, 1, -54), "断る",
+	Color3.fromRGB(200, 110, 110))
+declineButton.MouseButton1Click:Connect(function()
+	respondOffer(false)
+end)
+
+tradeOfferRemote.OnClientEvent:Connect(function(offer)
+	if offer.expired then
+		if currentOffer and currentOffer.id == offer.id then
+			currentOffer = nil
+			offerPanel.Visible = false
+		end
+		return
+	end
+	currentOffer = offer
+	offerReturnIndex = nil
+	offerButtons = {}
+	offerResult.Text = ""
+	local sizeText = offer.sizeName and offer.sizeName ~= "ふつう"
+		and ("（" .. offer.sizeName .. "）") or ""
+	if offer.mode == "gift" then
+		offerTitle.Text = "🎁 プレゼント"
+		offerText.Text = offer.fromName .. " が「" .. offer.char .. "」"
+			.. sizeText .. " 💰" .. offer.income .. "/秒 をくれるって！"
+		offerList.Visible = false
+	else
+		offerTitle.Text = "🔁 こうかん"
+		offerText.Text = offer.fromName .. " が「" .. offer.char .. "」"
+			.. sizeText .. " 💰" .. offer.income
+			.. "/秒 と交換したいって！\n出す文字を選んでね"
+		offerList.Visible = true
+		for _, child in ipairs(offerList:GetChildren()) do
+			if child:IsA("TextButton") then
+				child:Destroy()
+			end
+		end
+		local ok, state = pcall(function()
+			return getBaseStateRemote:InvokeServer()
+		end)
+		if ok and state then
+			for _, slot in ipairs(state.slots) do
+				if slot.hatched then
+					local button = Instance.new("TextButton")
+					button.BackgroundColor3 = Color3.fromRGB(150, 120, 220)
+					button.TextColor3 = Color3.fromRGB(255, 255, 255)
+					button.Font = Enum.Font.SourceSansBold
+					button.TextSize = 22
+					button.TextWrapped = true
+					button.Text = slot.char
+						.. (slot.sizeName and slot.sizeName ~= "ふつう"
+							and ("（" .. slot.sizeName .. "）") or "")
+						.. "\n💰" .. slot.income .. "/秒"
+					button.Parent = offerList
+					addCorner(button, 12)
+					makeDragScrollable(button, offerList)
+					offerButtons[slot.index] = button
+					button.MouseButton1Click:Connect(function()
+						if wasDragged(button) then
+							return
+						end
+						offerReturnIndex = slot.index
+						refreshOfferSelection()
+					end)
+				end
+			end
+		end
+	end
+	offerPanel.Visible = true
 end)
 
 -- ===== 図鑑パネル =====

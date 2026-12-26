@@ -1,5 +1,6 @@
--- 文字を盗め！ v6（サーバー側）
--- v6の新要素: セーブ機能（DataStore）
+-- 文字を盗め！ v7（サーバー側）
+-- v7の新要素: 文字をあげる・こうかんする
+-- v6の要素: セーブ機能（DataStore）
 -- 置き場所: ServerScriptService に Script を作って、この中身を貼る
 -- フィールドの巣から卵を盗んで、追ってくる守り手から逃げ切ろう。
 -- v5の新要素: 全文字が本物の立体文字（失敗時は板文字に戻る）
@@ -255,6 +256,9 @@ local openShopRemote = makeRemote("RemoteEvent", "OpenShop")
 local getGateStateRemote = makeRemote("RemoteFunction", "GetGateState")
 local openGateRemote = makeRemote("RemoteEvent", "OpenGate")
 local announceRemote = makeRemote("RemoteEvent", "Announce")
+local tradeRequestRemote = makeRemote("RemoteFunction", "TradeRequest")
+local tradeOfferRemote = makeRemote("RemoteEvent", "TradeOffer")
+local tradeRespondRemote = makeRemote("RemoteFunction", "TradeRespond")
 
 -- ===== プレイヤーの状態 =====
 local playerState = {} -- [player] = { training, shoe, machine, expand, discovered... }
@@ -3792,6 +3796,202 @@ end)
 game:BindToClose(function()
 	for _, player in ipairs(Players:GetPlayers()) do
 		savePlayer(player)
+	end
+end)
+
+
+-- ===== 文字をあげる・こうかんする =====
+-- 台で1個選んで相手に申し込む。相手が承諾したら成立。
+-- 申し込みは60秒で期限切れ。1人が同時に出せる申し込みは1件、
+-- 受け取れる申し込みも1件まで（混乱と連打の防止）。
+local TRADE_EXPIRE = 60
+local pendingTrades = {} -- [id] = { from, to, mode, fromSlot, fromPet, expires }
+local nextTradeId = 0
+
+local function tradeBusy(player)
+	for _, offer in pairs(pendingTrades) do
+		if offer.from == player or offer.to == player then
+			return true
+		end
+	end
+	return false
+end
+
+local function clearTrade(id)
+	pendingTrades[id] = nil
+end
+
+local function petSnapshot(pet)
+	return {
+		char = pet.char, reading = pet.reading,
+		baseIncome = pet.baseIncome or pet.income,
+		income = pet.income, sizeTier = pet.sizeTier or 1,
+		sizeName = pet.sizeName or "ふつう",
+		color = pet.color, glow = pet.glow,
+	}
+end
+
+local function freeSlotOf(player)
+	local baseIndex = playerBase[player]
+	if not baseIndex then
+		return nil, nil
+	end
+	local base = bases[baseIndex]
+	for _, slot in ipairs(base.slots) do
+		if slot.active and not slot.pet then
+			return base, slot
+		end
+	end
+	return base, nil
+end
+
+tradeRequestRemote.OnServerInvoke = function(player, mode, index, targetUserId)
+	if (mode ~= "gift" and mode ~= "trade")
+		or type(index) ~= "number" or type(targetUserId) ~= "number" then
+		return { success = false, message = "申し込めなかったよ" }
+	end
+	local baseIndex = playerBase[player]
+	if not baseIndex then
+		return { success = false, message = "基地がないよ" }
+	end
+	local slot = bases[baseIndex].slots[index]
+	if not slot or not slot.active or not slot.pet or not slot.pet.hatched then
+		return { success = false, message = "その文字は渡せないよ" }
+	end
+	local target = Players:GetPlayerByUserId(targetUserId)
+	if not target or target == player then
+		return { success = false, message = "相手が見つからないよ" }
+	end
+	if tradeBusy(player) then
+		return { success = false,
+			message = "いま申し込み中だよ。終わってからにしてね" }
+	end
+	if tradeBusy(target) then
+		return { success = false,
+			message = target.DisplayName .. " はいま申し込み中みたい" }
+	end
+	nextTradeId = nextTradeId + 1
+	local id = nextTradeId
+	pendingTrades[id] = {
+		from = player, to = target, mode = mode,
+		fromSlot = slot, fromPet = slot.pet,
+		expires = os.clock() + TRADE_EXPIRE,
+	}
+	local snap = petSnapshot(slot.pet)
+	tradeOfferRemote:FireClient(target, {
+		id = id, mode = mode, fromName = player.DisplayName,
+		char = snap.char, reading = snap.reading,
+		income = snap.income, sizeName = snap.sizeName,
+		expiresIn = TRADE_EXPIRE,
+	})
+	task.delay(TRADE_EXPIRE, function()
+		local offer = pendingTrades[id]
+		if offer then
+			clearTrade(id)
+			if offer.from.Parent then
+				announce(offer.from, "⏰ 申し込みの時間切れだよ")
+			end
+			if offer.to.Parent then
+				announce(offer.to, "⏰ 申し込みの時間切れだよ")
+				tradeOfferRemote:FireClient(offer.to, { id = id, expired = true })
+			end
+		end
+	end)
+	return { success = true,
+		message = "📨 " .. target.DisplayName .. " に申し込んだよ（60秒）" }
+end
+
+tradeRespondRemote.OnServerInvoke = function(player, id, accept, returnIndex)
+	local offer = type(id) == "number" and pendingTrades[id] or nil
+	if not offer or offer.to ~= player then
+		return { success = false, message = "その申し込みはもうないよ" }
+	end
+	if os.clock() > offer.expires then
+		clearTrade(id)
+		return { success = false, message = "時間切れだよ" }
+	end
+	if not accept then
+		clearTrade(id)
+		if offer.from.Parent then
+			announce(offer.from, "🙏 " .. player.DisplayName .. " が断ったよ")
+		end
+		return { success = true, message = "断ったよ" }
+	end
+	-- 申し込んだ文字がまだそのままあるか確認
+	local fromSlot = offer.fromSlot
+	if not offer.from.Parent or fromSlot.pet ~= offer.fromPet
+		or not offer.fromPet.hatched then
+		clearTrade(id)
+		return { success = false, message = "その文字はもうないみたい" }
+	end
+	local fromSnap = petSnapshot(offer.fromPet)
+
+	if offer.mode == "gift" then
+		local base, freeSlot = freeSlotOf(player)
+		if not base then
+			return { success = false, message = "基地がないよ" }
+		end
+		if not freeSlot then
+			-- 期限内なら枠を空けてからもう一度承諾できる
+			return { success = false,
+				message = "🏠 基地がいっぱい！枠を空けてからもう一度押してね" }
+		end
+		if fromSlot.pet.body then fromSlot.pet.body:Destroy() end
+		fromSlot.pet = nil
+		placeChar(base, freeSlot, fromSnap.char, fromSnap.reading,
+			fromSnap.baseIncome, fromSnap.color, fromSnap.glow,
+			fromSnap.sizeTier)
+		clearTrade(id)
+		tryPlacePending(offer.from)
+		task.spawn(savePlayer, offer.from)
+		task.spawn(savePlayer, player)
+		announce(offer.from, "🎁 「" .. fromSnap.char .. "」を "
+			.. player.DisplayName .. " にあげた！")
+		return { success = true,
+			message = "🎁 「" .. fromSnap.char .. "」をもらった！" }
+	end
+
+	-- こうかん: 相手が選んだ文字と入れ替える
+	local baseIndex = playerBase[player]
+	if not baseIndex or type(returnIndex) ~= "number" then
+		return { success = false, message = "交換する文字を選んでね" }
+	end
+	local myBase = bases[baseIndex]
+	local mySlot = myBase.slots[returnIndex]
+	if not mySlot or not mySlot.active or not mySlot.pet
+		or not mySlot.pet.hatched then
+		return { success = false, message = "その文字は交換できないよ" }
+	end
+	local mySnap = petSnapshot(mySlot.pet)
+	local fromBase = bases[playerBase[offer.from]]
+	if not fromBase then
+		clearTrade(id)
+		return { success = false, message = "相手の基地がないよ" }
+	end
+	if fromSlot.pet.body then fromSlot.pet.body:Destroy() end
+	fromSlot.pet = nil
+	if mySlot.pet.body then mySlot.pet.body:Destroy() end
+	mySlot.pet = nil
+	placeChar(myBase, mySlot, fromSnap.char, fromSnap.reading,
+		fromSnap.baseIncome, fromSnap.color, fromSnap.glow, fromSnap.sizeTier)
+	placeChar(fromBase, fromSlot, mySnap.char, mySnap.reading,
+		mySnap.baseIncome, mySnap.color, mySnap.glow, mySnap.sizeTier)
+	clearTrade(id)
+	task.spawn(savePlayer, offer.from)
+	task.spawn(savePlayer, player)
+	announce(offer.from, "🔁 「" .. fromSnap.char .. "」と「"
+		.. mySnap.char .. "」をこうかんした！")
+	return { success = true,
+		message = "🔁 「" .. mySnap.char .. "」と「" .. fromSnap.char
+			.. "」をこうかんした！" }
+end
+
+-- 退室したら関係する申し込みを消す
+Players.PlayerRemoving:Connect(function(player)
+	for id, offer in pairs(pendingTrades) do
+		if offer.from == player or offer.to == player then
+			clearTrade(id)
+		end
 	end
 end)
 
