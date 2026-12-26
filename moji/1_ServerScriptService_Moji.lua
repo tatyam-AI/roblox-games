@@ -324,7 +324,6 @@ makePart("SafeFloor", Vector3.new(90, 1.2, 220), Vector3.new(-35, -0.4, 0),
 local safeLine = makePart("SafeLine", Vector3.new(1, 0.3, 220),
 	Vector3.new(SAFE_X, 0.2, 0), Color3.fromRGB(255, 80, 80), world)
 safeLine.CanCollide = false
-makeLabel(safeLine, "ここから安全地帯", 6, 26)
 
 -- 川（2本）と橋。川の中は足が遅くなるので、橋を渡るのが近道
 local RIVERS = {
@@ -358,7 +357,6 @@ for _, river in ipairs(RIVERS) do
 		local sign = makePart("BridgeSign", Vector3.new(1, 7, 1),
 			Vector3.new(river.x1 - 6, 3.5, bridgeZ + 9),
 			Color3.fromRGB(139, 69, 19), world)
-		makeLabel(sign, "🌉 はし", 5, 22)
 	end
 end
 
@@ -498,7 +496,6 @@ end
 for x = 100, 800, 100 do
 	local sign = makePart("DistanceSign", Vector3.new(1, 8, 1),
 		Vector3.new(x, 4, 102), Color3.fromRGB(139, 69, 19), world)
-	makeLabel(sign, "🏠 あと " .. (x - SAFE_X), 6, 22)
 end
 
 -- ===== 基地（4つ、安全地帯の中）=====
@@ -581,8 +578,6 @@ end
 local function updateMachineLabels(base)
 	local state = base.owner and playerState[base.owner]
 	local machineLevel = state and state.machine or 1
-	base.treadmill.label.Text = "🏃 ランニングマシン Lv" .. machineLevel
-		.. "\n乗ると走って鍛えられる"
 	base.treadmill.monitorText.Text = "マシン Lv" .. machineLevel
 		.. "\n効率 " .. MACHINE_MULT[machineLevel] .. "倍"
 end
@@ -626,7 +621,6 @@ for i = 1, 4 do
 	orb.Anchored = true
 	orb.CanCollide = false
 	orb.Parent = model
-	makeLabel(benchTop, "🧪 組み合わせ台\n文字を組み合わせよう", 4.5, 20)
 	local benchPrompt = Instance.new("ProximityPrompt")
 	benchPrompt.ActionText = "組み合わせる"
 	benchPrompt.ObjectText = "組み合わせ台"
@@ -694,12 +688,10 @@ for i = 1, 4 do
 	makePart("MotorCover", Vector3.new(2.4, 1.4, 6.4),
 		Vector3.new(-0.4, 0.9, center.Z), Color3.fromRGB(200, 80, 80),
 		treadmillModel)
-	local treadmillLabel = makeLabel(console,
-		"🏃 ランニングマシン Lv1\n乗ると走って鍛えられる", 3.5, 20)
 
 	base.treadmill = {
 		model = treadmillModel, belt = belt, stripes = stripes,
-		centerZ = center.Z, label = treadmillLabel,
+		centerZ = center.Z,
 		monitorText = monitorText, runner = nil,
 	}
 	updateMachineLabels(base)
@@ -974,7 +966,6 @@ for zoneIndex, zone in ipairs(ZONES) do
 	-- エリアの看板（場所だけ。中身は書かない）
 	local sign = makePart("ZoneSign", Vector3.new(2, 16, 2),
 		Vector3.new(zone.x - 32, 8, -96), Color3.fromRGB(139, 69, 19), world)
-	makeLabel(sign, zone.name, 10, 26)
 
 	for _, nestDef in ipairs(zone.nests) do
 		local position = Vector3.new(zone.x, 0, nestDef.z)
@@ -1497,8 +1488,6 @@ local function makeCharBody(slot, char, reading, income, color, glow)
 		text.Text = char
 		text.Parent = surface
 	end
-	makeLabel(body, char .. "（" .. reading .. "）\n💰" .. income .. "/秒",
-		4.5, 22)
 	return body
 end
 
@@ -1539,7 +1528,6 @@ function placeKanji(player, source, kanji)
 	egg.CanCollide = false
 	egg.Position = slot.pad.Position + Vector3.new(0, 2.5, 0)
 	egg.Parent = world
-	makeLabel(egg, "孵化中…", 3.5, 20)
 	slot.pet = { char = nil, income = 0, eggPart = egg, hatched = false }
 	announce(player, "🥚 逃げ切った！卵が孵化するよ")
 
@@ -1858,7 +1846,6 @@ do
 		* CFrame.Angles(math.rad(10), 0, 0)
 	local counter = makePart("ShopCounter", Vector3.new(26, 3.2, 2.4),
 		center + Vector3.new(0, 1.6, -5), Color3.fromRGB(160, 115, 70), world)
-	makeLabel(counter, "🛒 おみせ", 5.5, 26)
 	-- 棚と商品らしいもの
 	makePart("ShopShelf", Vector3.new(28, 0.6, 2),
 		center + Vector3.new(0, 6.5, 6.8), Color3.fromRGB(150, 105, 65), world)
