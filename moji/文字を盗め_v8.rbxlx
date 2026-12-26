@@ -905,7 +905,7 @@ local SHOP_DEFS = {
 	{ kind = "omamori", icon = "🧧", name = "おまもり",
 		desc = "ほしい文字が出やすくなる" },
 	{ kind = "hint", icon = "💡", name = "ヒント",
-		desc = "図鑑のヒントが詳しくなる" },
+		desc = "図鑑と合言葉のヒントが詳しくなる" },
 }
 
 local function shopPrice(kind, state)
@@ -1595,28 +1595,38 @@ end
 -- 門はエリアの境目に7つ。合言葉は候補が複数あり、
 -- プレイヤーごとにランダムに1つ決まる（セーブに記録される）。
 -- 候補はどれも門より手前で集められる素材で作れる（詰み防止）。
+-- 合言葉の言い換えヒントは石碑には出さず、お店のヒントLv3以上で
+-- 買った人の図鑑に、自分の合言葉の分だけ1つ表示される。
 local GATES = {
-	{ index = 1, x = 165, circles = "○", tabletZ = 62,
+	{ index = 1, x = 165, circles = "○",
 		candidates = { "風", "雨", "月" },
-		tablet = "頬をなでるもの／空から降るもの／夜に光るもの" },
-	{ index = 2, x = 315, circles = "○", tabletZ = -62,
+		hints = { ["風"] = "頬をなでるもの", ["雨"] = "空から降るもの",
+			["月"] = "夜に光るもの" } },
+	{ index = 2, x = 315, circles = "○",
 		candidates = { "明", "林", "岩" },
-		tablet = "太陽と月／木が2つ／山の大きな石" },
-	{ index = 3, x = 465, circles = "○○", tabletZ = 62,
+		hints = { ["明"] = "太陽と月", ["林"] = "木が2つ",
+			["岩"] = "山の大きな石" } },
+	{ index = 3, x = 465, circles = "○○",
 		candidates = { "星空", "森林", "花鳥" },
-		tablet = "夜の空／木がいっぱい／花と鳥の絵" },
-	{ index = 4, x = 615, circles = "○○", tabletZ = -62,
+		hints = { ["星空"] = "夜の空", ["森林"] = "木がいっぱい",
+			["花鳥"] = "花と鳥の絵" } },
+	{ index = 4, x = 615, circles = "○○",
 		candidates = { "空港", "海岸", "図書" },
-		tablet = "飛行機の港／海のきし／本のこと" },
-	{ index = 5, x = 765, circles = "○○", tabletZ = 62,
+		hints = { ["空港"] = "飛行機の港", ["海岸"] = "海のきし",
+			["図書"] = "本のこと" } },
+	{ index = 5, x = 765, circles = "○○",
 		candidates = { "写真", "銀行", "病院" },
-		tablet = "カメラで写す／お金を預ける場所／病気を治す場所" },
-	{ index = 6, x = 915, circles = "○○", tabletZ = -62,
+		hints = { ["写真"] = "カメラで写す",
+			["銀行"] = "お金を預ける場所",
+			["病院"] = "病気を治す場所" } },
+	{ index = 6, x = 915, circles = "○○",
 		candidates = { "桜雪", "夢空", "龍雲" },
-		tablet = "桜と雪／夢の空／龍の形の雲" },
-	{ index = 7, x = 1065, circles = "○○", tabletZ = 62,
+		hints = { ["桜雪"] = "桜と雪", ["夢空"] = "夢の空",
+			["龍雲"] = "龍の形の雲" } },
+	{ index = 7, x = 1065, circles = "○○",
 		candidates = { "映画", "星龍", "月虎" },
-		tablet = "スクリーンで見る物語／星をまとう龍／月の下の虎" },
+		hints = { ["映画"] = "スクリーンで見る物語",
+			["星龍"] = "星をまとう龍", ["月虎"] = "月の下の虎" } },
 }
 -- そのプレイヤーの合言葉（未割当ならランダムに決める）
 local function gatePassword(player, gate)
@@ -1667,11 +1677,7 @@ for _, gate in ipairs(GATES) do
 				world)
 		end
 	end
-	-- 石碑のヒント（門の少し手前、脇の方）
-	local tablet = makePart("HintTablet", Vector3.new(1.4, 6, 5),
-		Vector3.new(gate.x - 14, 3, gate.tabletZ),
-		Color3.fromRGB(125, 125, 135), world)
-	makeLabel(tablet, gate.tablet, 4.6, 20)
+	-- 石碑は置かない。門の「○」札だけが手がかり。
 end
 
 local function gateUnlocked(player, gate)
@@ -5880,6 +5886,26 @@ getZukanRemote.OnServerInvoke = function(player)
 	local hintLevel = state and state.hint or 0
 	local gate = state and nextGate(player) or nil
 	local gatePasswordText = gate and gatePassword(player, gate) or nil
+	-- 合言葉ヒントは買った人だけに、自分の合言葉の分だけ1つ出す。
+	-- Lv3（100万円）で言い換え、Lv4で読み、Lv5で合言葉そのもの。
+	local gateHint = nil
+	if gate and hintLevel &gt;= 3 then
+		local phrase = gate.hints[gatePasswordText]
+		if hintLevel &gt;= 5 then
+			gateHint = "⛩️ 次の門の合言葉は「" .. gatePasswordText .. "」"
+		elseif hintLevel &gt;= 4 then
+			local reading = ""
+			for _, entry in ipairs(COMBOS) do
+				if entry.result == gatePasswordText then
+					reading = entry.reading
+				end
+			end
+			gateHint = "⛩️ 次の門の合言葉ヒント「" .. phrase
+				.. "」読みは「" .. reading .. "」"
+		else
+			gateHint = "⛩️ 次の門の合言葉ヒント「" .. phrase .. "」"
+		end
+	end
 	local entries = {}
 	for _, entry in ipairs(COMBOS) do
 		if state and state.discovered[entry.id] then
@@ -5924,6 +5950,7 @@ getZukanRemote.OnServerInvoke = function(player)
 		return a.id &lt; b.id
 	end)
 	return {
+		gateHint = gateHint,
 		entries = entries,
 		discoveredCount = state and state.discoveredCount or 0,
 		total = #COMBOS,
@@ -6013,7 +6040,7 @@ buyItemRemote.OnServerInvoke = function(player, kind)
 		local hintMessages = {
 			"💡 ヒントLv1！図鑑に素材の数が分かるようになった",
 			"💡 ヒントLv2！図鑑で素材が1つ見えるようになった",
-			"💡 ヒントLv3！図鑑で読み方の最初が分かるようになった",
+			"💡 ヒントLv3！図鑑で読み方の最初と、次の門の合言葉ヒントが分かるようになった",
 			"💡 ヒントLv4！次の門の合言葉の読み方が図鑑に出る",
 			"💡 ヒントLv5！次の門の合言葉そのものが図鑑に出る",
 		}
@@ -7554,6 +7581,19 @@ end)
 
 -- ===== 図鑑パネル =====
 local zukanPanel, zukanTitle = makePanel("📖 組み合わせ図鑑")
+-- お店のヒントを買った人だけに、自分の合言葉ヒントを1つ出す帯
+local zukanGateHint = Instance.new("TextLabel")
+zukanGateHint.Size = UDim2.new(1, -32, 0, 30)
+zukanGateHint.Position = UDim2.new(0, 16, 0, 58)
+zukanGateHint.BackgroundColor3 = Color3.fromRGB(255, 240, 200)
+zukanGateHint.TextColor3 = Color3.fromRGB(120, 70, 20)
+zukanGateHint.Font = Enum.Font.SourceSansBold
+zukanGateHint.TextSize = 19
+zukanGateHint.TextWrapped = true
+zukanGateHint.TextXAlignment = Enum.TextXAlignment.Left
+zukanGateHint.Visible = false
+zukanGateHint.Parent = zukanPanel
+addCorner(zukanGateHint, 10)
 local zukanList = Instance.new("ScrollingFrame")
 zukanList.Size = UDim2.new(1, -32, 1, -84)
 zukanList.Position = UDim2.new(0, 16, 0, 66)
@@ -7581,6 +7621,16 @@ local function refreshZukan()
 		and math.floor(data.discoveredCount / data.total * 100) or 0
 	zukanTitle.Text = "📖 組み合わせ図鑑 " .. data.discoveredCount
 		.. "/" .. data.total .. "（" .. percent .. "%）"
+	if data.gateHint then
+		zukanGateHint.Text = "　" .. data.gateHint
+		zukanGateHint.Visible = true
+		zukanList.Position = UDim2.new(0, 16, 0, 94)
+		zukanList.Size = UDim2.new(1, -32, 1, -112)
+	else
+		zukanGateHint.Visible = false
+		zukanList.Position = UDim2.new(0, 16, 0, 66)
+		zukanList.Size = UDim2.new(1, -32, 1, -84)
+	end
 	for _, child in ipairs(zukanList:GetChildren()) do
 		if child:IsA("TextLabel") then
 			child:Destroy()

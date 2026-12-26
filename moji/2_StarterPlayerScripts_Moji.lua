@@ -742,6 +742,19 @@ end)
 
 -- ===== 図鑑パネル =====
 local zukanPanel, zukanTitle = makePanel("📖 組み合わせ図鑑")
+-- お店のヒントを買った人だけに、自分の合言葉ヒントを1つ出す帯
+local zukanGateHint = Instance.new("TextLabel")
+zukanGateHint.Size = UDim2.new(1, -32, 0, 30)
+zukanGateHint.Position = UDim2.new(0, 16, 0, 58)
+zukanGateHint.BackgroundColor3 = Color3.fromRGB(255, 240, 200)
+zukanGateHint.TextColor3 = Color3.fromRGB(120, 70, 20)
+zukanGateHint.Font = Enum.Font.SourceSansBold
+zukanGateHint.TextSize = 19
+zukanGateHint.TextWrapped = true
+zukanGateHint.TextXAlignment = Enum.TextXAlignment.Left
+zukanGateHint.Visible = false
+zukanGateHint.Parent = zukanPanel
+addCorner(zukanGateHint, 10)
 local zukanList = Instance.new("ScrollingFrame")
 zukanList.Size = UDim2.new(1, -32, 1, -84)
 zukanList.Position = UDim2.new(0, 16, 0, 66)
@@ -769,6 +782,16 @@ local function refreshZukan()
 		and math.floor(data.discoveredCount / data.total * 100) or 0
 	zukanTitle.Text = "📖 組み合わせ図鑑 " .. data.discoveredCount
 		.. "/" .. data.total .. "（" .. percent .. "%）"
+	if data.gateHint then
+		zukanGateHint.Text = "　" .. data.gateHint
+		zukanGateHint.Visible = true
+		zukanList.Position = UDim2.new(0, 16, 0, 94)
+		zukanList.Size = UDim2.new(1, -32, 1, -112)
+	else
+		zukanGateHint.Visible = false
+		zukanList.Position = UDim2.new(0, 16, 0, 66)
+		zukanList.Size = UDim2.new(1, -32, 1, -84)
+	end
 	for _, child in ipairs(zukanList:GetChildren()) do
 		if child:IsA("TextLabel") then
 			child:Destroy()
