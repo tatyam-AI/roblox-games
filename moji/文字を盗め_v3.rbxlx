@@ -2340,6 +2340,69 @@ local function makeButton(parent, size, position, text, color)
 	return button
 end
 
+
+-- スクロール一覧の共通設定。
+-- CanvasSizeの横幅を0にすると中身の幅が潰れてスクロール判定が
+-- おかしくなることがあるため、横は枠いっぱい（1, 0）、
+-- 縦はレイアウトの実寸に自動で合わせる。
+-- スマホではボタンやラベルの上からドラッグしても
+-- スクロールできるよう、子要素のドラッグを手動で拾う。
+local function setupScroll(frame, layout)
+	frame.Active = true
+	frame.ScrollingEnabled = true
+	frame.ScrollingDirection = Enum.ScrollingDirection.Y
+	frame.ScrollBarThickness = 14
+	frame.ScrollBarImageColor3 = Color3.fromRGB(120, 90, 180)
+	frame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	frame.CanvasSize = UDim2.new(1, 0, 0, 0)
+	frame.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
+	local function syncCanvas()
+		frame.CanvasSize = UDim2.new(1, 0, 0,
+			layout.AbsoluteContentSize.Y + 12)
+	end
+	layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(syncCanvas)
+	task.defer(syncCanvas)
+end
+
+local function makeDragScrollable(child, frame)
+	child.Active = true -- ドラッグ入力をここで受けて手動スクロールする
+	local dragging = nil
+	local lastY = 0
+	local moved = 0
+	child.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch
+			or input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = input
+			lastY = input.Position.Y
+			moved = 0
+		end
+	end)
+	child.InputChanged:Connect(function(input)
+		if dragging and input == dragging then
+			local dy = input.Position.Y - lastY
+			lastY = input.Position.Y
+			moved = moved + math.abs(dy)
+			if moved > 8 then
+				child:SetAttribute("DraggedAt", os.clock())
+				local maxY = math.max(0,
+					frame.AbsoluteCanvasSize.Y - frame.AbsoluteWindowSize.Y)
+				local newY = math.clamp(frame.CanvasPosition.Y - dy, 0, maxY)
+				frame.CanvasPosition = Vector2.new(0, newY)
+			end
+		end
+	end)
+	child.InputEnded:Connect(function(input)
+		if input == dragging then
+			dragging = nil
+		end
+	end)
+end
+
+local function wasDragged(child)
+	local at = child:GetAttribute("DraggedAt")
+	return at ~= nil and os.clock() - at < 0.3
+end
+
 -- ===== 組み合わせ台パネル =====
 local benchPanel = makePanel("🧪 組み合わせ台")
 local benchInfo = Instance.new("TextLabel")
@@ -2358,18 +2421,13 @@ slotFrame.Size = UDim2.new(1, -32, 1, -250)
 slotFrame.Position = UDim2.new(0, 16, 0, 96)
 slotFrame.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
 slotFrame.BorderSizePixel = 0
-slotFrame.ScrollBarThickness = 8
-slotFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
 slotFrame.Parent = benchPanel
 addCorner(slotFrame, 12)
 local slotLayout = Instance.new("UIGridLayout")
-slotLayout.CellSize = UDim2.new(0, 82, 0, 72)
-slotLayout.CellPadding = UDim2.new(0, 8, 0, 8)
+slotLayout.CellSize = UDim2.new(0, 68, 0, 58)
+slotLayout.CellPadding = UDim2.new(0, 6, 0, 6)
 slotLayout.Parent = slotFrame
-slotLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	slotFrame.CanvasSize = UDim2.new(0, 0, 0,
-		slotLayout.AbsoluteContentSize.Y + 12)
-end)
+setupScroll(slotFrame, slotLayout)
 
 local selectedLabel = Instance.new("TextLabel")
 selectedLabel.Size = UDim2.new(1, -32, 0, 40)
@@ -2454,8 +2512,9 @@ local function refreshBench()
 			or Color3.fromRGB(180, 180, 180)
 		button.TextColor3 = Color3.fromRGB(255, 255, 255)
 		button.Font = Enum.Font.SourceSansBold
-		button.TextSize = 24
+		button.TextSize = 22
 		button.TextWrapped = true
+		makeDragScrollable(button, slotFrame)
 		local baseText = slot.char .. "\n💰" .. slot.income .. "/秒"
 		button.Text = baseText
 		button:SetAttribute("BaseText", baseText)
@@ -2465,6 +2524,9 @@ local function refreshBench()
 		slotChars[slot.index] = slot.char
 		if slot.hatched then
 			button.MouseButton1Click:Connect(function()
+				if wasDragged(button) then
+					return -- スクロールのドラッグだった
+				end
 				-- 選ばれていたら外す、なければ追加（最大4個）
 				for position, selectedIndex in ipairs(selected) do
 					if selectedIndex == slot.index then
@@ -2527,17 +2589,12 @@ zukanList.Size = UDim2.new(1, -32, 1, -84)
 zukanList.Position = UDim2.new(0, 16, 0, 66)
 zukanList.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
 zukanList.BorderSizePixel = 0
-zukanList.ScrollBarThickness = 8
-zukanList.CanvasSize = UDim2.new(0, 0, 0, 0)
 zukanList.Parent = zukanPanel
 addCorner(zukanList, 12)
 local zukanLayout = Instance.new("UIListLayout")
 zukanLayout.Padding = UDim.new(0, 6)
 zukanLayout.Parent = zukanList
-zukanLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-	zukanList.CanvasSize = UDim2.new(0, 0, 0,
-		zukanLayout.AbsoluteContentSize.Y + 12)
-end)
+setupScroll(zukanList, zukanLayout)
 
 local KIND_NAMES = {
 	"漢字合体", "ひらがな読み", "言葉づくり", "ひみつの組み合わせ",
@@ -2573,6 +2630,7 @@ local function refreshZukan()
 			header.Text = "　" .. KIND_NAMES[entry.kind]
 			header.Parent = zukanList
 			addCorner(header, 8)
+			makeDragScrollable(header, zukanList)
 		end
 		local row = Instance.new("TextLabel")
 		row.Size = UDim2.new(1, -12, 0, 42)
@@ -2593,6 +2651,7 @@ local function refreshZukan()
 		end
 		row.Parent = zukanList
 		addCorner(row, 8)
+		makeDragScrollable(row, zukanList)
 	end
 end
 
