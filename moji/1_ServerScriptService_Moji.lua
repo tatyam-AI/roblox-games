@@ -9,7 +9,9 @@
 --  名字100・難読名字・令和7年の人気の名前（男女）を追加。発見時に解説が出る。
 --  エリアごとの個性: 草原・森林・海岸・砂漠・洞窟・雪・火山・最果て（不思議な空間）。
 --  光る卵: 守り手から逃げ回るほど卵が光り、孵化がレアになる（説明なし）。
---  花火は幸運アップ、夜はコウモリが出る代わりにレアが出やすい。
+--  花火は幸運アップ。夜は昼と同じ長さで暗く、守り手が強く
+--  コウモリも出る代わりに、レアがかなり出やすい。ヘッドライトは
+--  店で買える買い切りの装備で、夜に進む方向だけを照らす。
 --  追加守り手は正面・斜め前から回り込んで挟み撃ちしてくる。
 -- v11: 石板は4文字以上（3文字以下は立体の言葉）、合体も無限（2個以上）、
 --  レシピ大幅追加＋図鑑カテゴリ追加（駅名・和暦・徳川将軍・星座・都道府県・
@@ -42,8 +44,11 @@ local TextService = game:GetService("TextService")
 
 -- ===== 設定 =====
 local HATCH_TIME = 5        -- 孵化にかかる時間（秒）
-local DAY_LENGTH = 270      -- 昼の長さ（秒）
-local NIGHT_LENGTH = 30     -- 夜の長さ（秒）。夜明けに卵が全部復活する
+-- 昼と夜は同じ長さ（2026-12-28 達也「守り手が強くなる夜、
+-- この時間も昼と同じにしよう」）。合計5分は旧270+30秒と同じで、
+-- 夜明けに卵が全部復活するリズムは崩れない。
+local DAY_LENGTH = 150      -- 昼の長さ（秒）
+local NIGHT_LENGTH = 150    -- 夜の長さ（秒）。夜明けに卵が全部復活する
 local GOLDEN_INTERVAL = 1800 -- 黄金の空は実時間30分に1度
 local GOLDEN_LENGTH = 120   -- 黄金の空の長さ（秒）
 local GOLDEN_EGG_RATE = 0.05 -- 黄金の空に最果ての金の卵が出る確率
@@ -51,7 +56,7 @@ local SAFE_X = 10           -- ここより左（マイナス側）が安全地�
 local BASE_WALKSPEED = 16   -- 最初の足の速さ
 local SPEED_PER_LEVEL = 1   -- トレーニングレベル1つで増える速さ
 local MAX_TRAINING_LEVEL = 16 -- トレーニングで上がる速さの上限（+16）
-local MAX_SPEED = 44        -- 速さ全体の上限（基本16+鍛錬16+くつ12）
+local MAX_SPEED = 49        -- 速さ全体の上限（基本16+鍛錬16+くつ12+あし5）
 -- トレーニングはレベルが上がるほど必要点数が増える（指数的）。
 -- Lv1マシン（1点/秒）で次のエリア分（約+3）鍛えるのに、
 -- 序盤は数分、奥では数十分〜かかる。マシン強化で短縮できる。
@@ -72,22 +77,30 @@ local RIVER_SLOW = 0.55     -- 川の中での速さの倍率
 
 -- 買い物の価格（レベルが上がるごとの値段）
 local SHOE_PRICES = { 1000, 10000, 100000, 1000000, 10000000, 100000000 } -- くつ（+2ずつ、最大Lv6。後半は億の単位）
-local EXPAND_PRICES = { 1000, 4000, 15000, 3000000, 20000000 }
+-- 2026-12-28 達也「基地を広くするのとランニングマシンがすぐ最大になっちゃう」
+-- → 段階ごとにしっかり貯める価格へ（1万→10万→100万→3,000万→3億）
+local EXPAND_PRICES = { 10000, 100000, 1000000, 30000000, 300000000 }
 -- 基地を広げる（v12で西へ2列追加: 24→30→36個）
 local EXPAND_SLOTS = { 8, 12, 16, 24, 30, 36 }            -- 広さごとのスロット数
-local MACHINE_PRICES = { 1000, 8000, 40000, 150000 }      -- マシンLvアップ
-local MACHINE_MULT = { 1, 2, 3, 5, 8 }                    -- マシンLvごとの効率
+-- マシンも値上げ＋Lv6・Lv7を追加（2万→20万→200万→2,000万→2億→10億）
+local MACHINE_PRICES = { 20000, 200000, 2000000, 20000000, 200000000, 1000000000 }
+local MACHINE_MULT = { 1, 2, 3, 4.5, 6.5, 9, 12 }        -- マシンLvごとの効率（伸びは控えめ。2026-12-28 SALメモ）
 local OMAMORI_PRICES = { 300, 800, 2000, 5000, 12000 }    -- おまもり（ほしい文字が出やすく）
 local HINT_PRICES = { 100000, 300000, 1000000, 2000000, 5000000 } -- ヒント（段階制）
 local SELL_MULTIPLIER = 30                                -- 売値 = 収入の何倍か
 -- v12: お金の使い道（放置で溜まる前提。最上位は億単位、入口は安く）
 -- ※ローカル変数200個制限のため、定数は1つのテーブルにまとめる
 local V12 = {
-	WALL_PRICES = { 2000000, 10000000, 50000000 }, -- 石板の壁 18→24→30→36枚
+	WALL_PRICES = { 20000000, 200000000, 2000000000 }, -- 石板の壁 18→24→30→36枚（2,000万→2億→20億）
 	WALL_CAPS = { 18, 24, 30, 36 },
 	WALL_COLS = { 3, 4, 5, 6 },
-	SECOND_FLOOR_PRICE = 3000000, -- 二階建て（熟語・ことわざ初完成なら無料）
-	THIRD_FLOOR_PRICE = 30000000, -- 三階建て
+	SECOND_FLOOR_PRICE = 30000000, -- 二階建て3,000万円（熟語・ことわざ初完成なら無料）
+	THIRD_FLOOR_PRICE = 500000000, -- 三階建て5億円
+	-- 二階・三階ができたら、そのフロアにも文字が並ぶ（各12個）。
+	-- 1階の枠（基地拡張で8〜36個）がいっぱいになったら二階、
+	-- 二階もいっぱいになったら三階へ置かれる（2026-12-28 達也
+	-- 「せっかく上にフロアができたら、そこに文字が並んでほしい」）。
+	FLOOR_SLOTS = 12,
 	DRAGON_PRICES = { 5000000, 20000000, 100000000, 500000000, 2000000000, 10 ^ 20 },
 	-- 金の龍像（段階で大きく豪華に。最終段階は無量大数の龍像、1垓円）
 	MONUMENT_PRICE_MULT = 500, -- 記念碑 = カテゴリボーナス×500
@@ -113,6 +126,7 @@ local V12 = {
 		income = 300000, -- 💰 収入アップ（300秒、収入2倍）
 		wing = 50000000, -- 🪽 そらとぶ羽（伝説。1回だけ25秒飛べる）
 		call = 50000000, -- 📣 欲しい文字を呼ぶボタン（伝説。1回使い切り）
+		can = 100000, gum = 100000, squeeze = 100000, -- ガラクタ（ガチャのみ）
 	},
 	-- ガチャ（2026-12-28 達也「文字そのものが出ちゃうとゲームの意味が
 	-- 変わるから、盗むのが有利になる何かがもらえるくらいがいい」）。
@@ -143,6 +157,9 @@ local V12 = {
 			{ "glowup", 1, "🌟 光りの粉", "🌟光りの粉" },
 			{ "acc:socks", 1, "🧦 はやてのくつ下（速さ+1）", "🧦くつ下+1" },
 			{ "acc:hat", 1, "🎩 かぜのぼうし（速さ+1）", "🎩ぼうし+1" },
+			{ "can", 1, "🥫 空き缶", "🥫空き缶" },
+			{ "gum", 1, "🍬 噛んだガム", "🍬ガム" },
+			{ "squeeze", 1, "🧽 スクイーズ", "🧽スクイーズ" },
 		} },
 		{ rarity = "激レア", icon = "🟣", rate = 10, items = {
 			{ "shield", 1, "🛡️ まもりのお守り", "🛡️まもり" },
@@ -181,9 +198,14 @@ local V12 = {
 	FLUTE_RADIUS = 70,
 	RADAR_LENGTH = 180, -- レーダーの持続秒数
 	GILD_MULT = 1.5, -- 金文字化の収入倍率
-	-- 見えない落とし穴（固定位置＝覚えれば回避できる）。
-	-- 近道になりそうな場所に置き、巣・門・橋・主要ルートの真ん中は避ける。
-	-- 守り手はスクリプト移動なので落とし穴を無視して通る（落ちない）。
+	-- 見えない落とし穴（2026-12-28 達也「ランダムに場所変えたらいいかな」
+	-- 「意地悪なところに置いていいよw 草の中とかさw」）。
+	-- サーバー開始時と夜明けごとに場所が変わる（下のrelocatePits）。
+	-- 草むらの中・門や橋や壁の隙間の手前・逃げ道の途中など、
+	-- 意地悪な場所を優先して抽選する。6個目はアルファベット側。
+	-- ここにある座標は抽選に失敗したときの予備。手がかりの円と小石は
+	-- 穴と一緒に移動する（草の中では見えにくくなる）。守り手は
+	-- スクリプト移動なので落とし穴を無視して通る（落ちない）。
 	-- （メイン関数のローカル変数上限を避けるためV12テーブルに入れている）
 	PITS = {
 		{ x = 185, z = -48 },  -- ひらがな→1年生、南側の近道
@@ -191,6 +213,7 @@ local V12 = {
 		{ x = 745, z = -52 },  -- 5年生エリア東、南側の近道
 		{ x = 888, z = 8 },    -- 6年生エリア西の近道
 		{ x = 1045, z = -40 }, -- 6年生→最果て、南側の近道
+		{ x = 90, z = -235 },  -- アルファベット側（北への逃げ道）
 	},
 	PIT_RADIUS = 4.2, -- この範囲に足を踏み入れると落ちる（見た目の円より少し小さい）
 	-- 狭い隙間の壁: ジャンプ（高さ約7.2）では飛び越えられない高さにする。
@@ -231,9 +254,42 @@ local V12 = {
 	LUCK_LENGTH = 120,
 	LUCK_GLOW = 0.35,
 	-- 夜（2026-12-28 達也「夜の意味が少し薄い。夜は守り手以外にも
-	-- 邪魔するキャラが出る代わりに、レア文字が出る確率が増える」）。
-	-- 夜に盗んだ卵は光り換算+0.3。代わりにコウモリがまとわりつく。
-	NIGHT_GLOW = 0.3,
+	-- 邪魔するキャラが出る代わりに、レア文字が出る確率が増える」
+	-- 「守り手が強くなる夜、この時間も昼と同じにしよう。もう少し
+	-- 暗くして、ヘッドライト買うと少しだけ見やすくなる。サーチ
+	-- ライトみたいに、自分が進む方向だけを照らす。夜は敵が強い
+	-- けど、レアの確率があがる」）。
+	-- 夜に盗んだ卵は光り換算+0.55（旧+0.3。サイズ抽選は巨大3.75%/
+	-- 特大12.15%/大きい23.7%、中身の上方引き直し約38.5%）。
+	-- 代わりに守り手が強くなり、コウモリもまとわりつく。
+	NIGHT_GLOW = 0.55,
+	NIGHT_GUARD_SPEED = 1.10, -- 夜の守り手の速さ（旧: 眠くて0.72倍）
+	NIGHT_CHARGE_SPEED = 1.05, -- 夜の突進の速さ（旧0.8倍）
+	NIGHT_CATCH_BONUS = 0.8, -- 夜の捕獲半径の上乗せ
+	NIGHT_TEASE_MULT = 1.5, -- 夜はからかいで怒る速さが1.5倍
+	NIGHT_GRASS_MULT = 1.3, -- 夜は草むらで見失わせるのに必要な距離
+	-- あし／かばんレベルアップ（2026-12-28 達也が持ち込んだ提案を
+	-- 既存のお金・店・セーブに統合。別建てのScoreは作らない。
+	-- 購入は店パネルからのみ。同日達也の決定で画面上の専用ボタンは削除）。
+	-- あしは恒久+1ずつLv5まで。くつ（+2ずつLv6）・訓練（+16）と重なるが、
+	-- 値段を高くして序盤から速くなりすぎないようにし、速さ上限は49。
+	-- 追跡加速（最終的にプレイヤー速度の1.08倍以上）があるので、
+	-- 直線ではいずれ追いつかれる。技量で逃げる前提は崩れない。
+	LEG_PRICES = { 500000, 2000000, 8000000, 30000000, 100000000 },
+	-- かばんは同時に運べる卵が1個ずつ増えて最大5個。複数運ぶと
+	-- 盗んだ巣の守り手がそれぞれ追いかけてきて、捕まれば全部落とし、
+	-- 2個目からは1個ごとに少し足が遅くなる（重さ）。リスクと引き換え。
+	CARRY_PRICES = { 300000, 1500000, 7000000, 30000000 },
+	CARRY_SLOW = { 0.8, 1.1, 1.4, 1.8 }, -- 2個目以降、卵が増えるほど1個あたり重い（累計-0.8/-1.9/-3.3/-5.1）
+	HEADLIGHT_PRICE = 1000000, -- 🔦 ヘッドライト100万円（買い切り。夜に自動点灯。2026-12-28 達也「高すぎたね、100万円だね」）
+	-- ヘッドライト改造（2026-12-28 SALメモ）: 距離と範囲を合計10回まで。
+	-- 初期42/34度、距離+6/回・範囲+5度/回。5/5で72/59度。
+	HEADLIGHT_MOD_PRICES = { 5000000, 10000000, 20000000, 40000000,
+		80000000, 150000000, 300000000, 600000000, 1200000000, 2500000000 },
+	HEADLIGHT_RESET_PRICE = 50000000,
+	-- 合成手数料（結果の収入ランクで決まる。2026-12-28 SALメモ）
+	SYNTH_FEES = { { 60, 500 }, { 300, 2500 }, { 700, 15000 },
+		{ math.huge, 100000 } },
 	BAT_MAX_PER_PLAYER = 2, -- 夜に卵を運ぶ人1人あたりのコウモリ上限
 	BAT_SLOW_MULT = 0.75,   -- まとわりつかれた間の足の速さ
 	BAT_SLOW_TIME = 2.0,    -- 遅くなる秒数
@@ -273,7 +329,7 @@ local V12 = {
 	-- 値段はエリアの収入単価×約2万（=30分×そのエリアの文字
 	-- 約10個分の収入）が目安。奥のエリアほど高い。
 	WRENCH_PRICES = { 40000, 200000, 500000, 1000000,
-		2000000, 4000000, 8000000, 16000000, 1200000, 3600000 },
+		2000000, 4000000, 8000000, 16000000, 1200000, 3600000, 1600000 },
 	WRENCH_USES = 2, -- スパナ1つで分解できる回数
 	-- エリアごとの個性（2026-12-28 達也「エリア毎に個性はつけたいな。
 	-- 最初は草原、砂漠、雪、いわば、海岸、海とか。最果ては不思議な空間」）。
@@ -390,12 +446,26 @@ local V12 = {
 			rock = Color3.fromRGB(230, 230, 250),
 			accent = Color3.fromRGB(255, 205, 60), flowers = true,
 			pit = Color3.fromRGB(110, 120, 210) },
+		-- カタカナ（北へ横に広げた別の道）
+		{ name = "カタカナ", x1 = -20, x2 = 200,
+			ground = Color3.fromRGB(255, 214, 165),
+			material = Enum.Material.SmoothPlastic,
+			hill = Color3.fromRGB(255, 190, 140),
+			grassBase = Color3.fromRGB(240, 180, 120),
+			blade = Color3.fromRGB(255, 255, 255),
+			leaf = Color3.fromRGB(255, 170, 120),
+			trunk = Color3.fromRGB(150, 110, 70),
+			rock = Color3.fromRGB(250, 240, 230),
+			accent = Color3.fromRGB(230, 80, 90), flowers = true,
+			pit = Color3.fromRGB(220, 170, 120) },
 	},
 }
 
 -- 座標xがどのエリアのテーマか（安全地帯は草原扱い）
 local function themeOf(x, z)
-	if z and z < -275 then
+	if z and z > 110 then
+		return V12.THEMES[11], 11 -- 北のカタカナエリア
+	elseif z and z < -275 then
 		return V12.THEMES[10], 10 -- アルファベット奥
 	elseif z and z < -110 then
 		return V12.THEMES[9], 9 -- 南のアルファベットエリア
@@ -463,7 +533,39 @@ local function formatMoney(amount)
 end
 local FUSION_JACKPOT_RATE = 0.008                         -- 合体の大当たり確率（0.8%）
 
-local carrying = {} -- [player] = { source, kanji, eggPart, glowGauge }
+-- [player] = 1個目の卵 { source, kanji, eggPart, glowGauge, eggs }
+-- eggs は運んでいる卵全部のリスト（1個目自身を含む）。かばんLvで
+-- 最大5個まで運べる。守り手・怒り・光りの基準は1個目（主卵）で、
+-- 2個目以降の巣の守り手もそれぞれ追いかけてくる。
+local carrying = {}
+
+function V12.carryCap(state)
+	return 1 + ((state and state.carryLevel) or 0)
+end
+
+function V12.carryCount(player)
+	local carried = carrying[player]
+	if not carried then
+		return 0
+	end
+	return carried.eggs and #carried.eggs or 1
+end
+
+-- その守り手が、運んでいるどれかの卵の巣の守り手か
+function V12.isEggGuard(carried, guard)
+	if not carried or not guard then
+		return false
+	end
+	if carried.guard == guard then
+		return true
+	end
+	for _, egg in ipairs(carried.eggs or {}) do
+		if egg.guard == guard then
+			return true
+		end
+	end
+	return false
+end
 
 -- 大きさ抽選（孵化・組み合わせ・合体で生まれる文字）
 -- 確率: ふつう78% / 大きい16% / 特大5% / 巨大1%
@@ -547,13 +649,17 @@ function V12.addGlow(player, amount)
 	if (V12.glowBoostUntil[player] or 0) > os.clock() then
 		amount = amount * 2 -- 🌟 光りの粉
 	end
-	carried.glowGauge = math.min(1, (carried.glowGauge or 0) + amount)
-	local stage = V12.glowStageOf(carried.glowGauge)
-	if stage ~= (carried.glowStage or 0) then
-		carried.glowStage = stage
-		local golden = carried.nest and carried.nest.def
-			and carried.nest.def.golden
-		V12.applyGlowVisual(carried.eggPart, stage, golden)
+	-- 運んでいる卵全部に同じだけ光りが溜まる（主卵の守り手基準で
+	-- 溜まるので、守り手の人数分だけ速くはならない）
+	for _, egg in ipairs(carried.eggs or { carried }) do
+		egg.glowGauge = math.min(1, (egg.glowGauge or 0) + amount)
+		local stage = V12.glowStageOf(egg.glowGauge)
+		if stage ~= (egg.glowStage or 0) then
+			egg.glowStage = stage
+			local golden = egg.nest and egg.nest.def
+				and egg.nest.def.golden
+			V12.applyGlowVisual(egg.eggPart, stage, golden)
+		end
 	end
 end
 
@@ -869,6 +975,31 @@ local ZONES = {
 			{ label = "eagle", z = 35,
 				kanji = chars({ "Q", "J", "S", "T" },
 					{ ["Q"] = "キュー", ["J"] = "ジェー", ["S"] = "エス", ["T"] = "ティー" }) },
+		},
+	},
+	{
+		-- カタカナエリア（北へ横に広げた別の道。ひらがなエリアの
+		-- 北のはし x=70〜110 の入口から入る。守り手はパンダ）
+		name = "カタカナ", x = 90, z = 200, guardSpeed = 34,
+		income = 80, guardKind = "panda",
+		color = Color3.fromRGB(255, 214, 165),
+		nests = {
+			{ label = "panda", z = -80,
+				kanji = chars({ "ア", "イ", "ウ", "エ", "オ", "ー" }) },
+			{ label = "panda", z = -55,
+				kanji = chars({ "カ", "キ", "ク", "ケ", "コ",
+					"サ", "シ", "ス", "セ", "ソ" }) },
+			{ label = "panda", z = -30,
+				kanji = chars({ "タ", "チ", "ツ", "テ", "ト",
+					"ナ", "ニ", "ヌ", "ネ", "ノ" }) },
+			{ label = "panda", z = -5,
+				kanji = chars({ "ハ", "ヒ", "フ", "ヘ", "ホ",
+					"マ", "ミ", "ム", "メ", "モ" }) },
+			{ label = "panda", z = 20,
+				kanji = chars({ "ヤ", "ユ", "ヨ", "ラ", "リ", "ル",
+					"レ", "ロ", "ワ", "ン", "ャ", "ュ", "ョ", "ッ",
+					"ィ", "ペ", "ギ", "ド", "ジ", "プ", "ゼ", "ダ",
+					"ブ", "バ", "ビ", "パ", "ベ", "デ", "ゴ" }) },
 		},
 	},
 }
@@ -2486,6 +2617,75 @@ for _, pairData in ipairs(V12.PAIRS) do
 	V12.PAIR_BY_EN[pair.en] = pair
 end
 
+-- ===== 種類41/42: カタカナ 国名・首都（2026-12-28 SALメモ）=====
+-- 表記だけを置く。カタカナで作ると漢字表記がちいさく出てくる。
+combo(41, { "タ", "イ" }, "タイ", "タイ", 470, "🌍", "タイ：バンコク")
+combo(41, { "ペ", "ル", "ー" }, "ペルー", "ペルー", 530, "🌍", "ペルー：リマ")
+combo(41, { "ケ", "ニ", "ア" }, "ケニア", "ケニア", 530, "🌍", "ケニア：ナイロビ")
+combo(41, { "フ", "ラ", "ン", "ス" }, "フランス", "フランス", 590, "🌍", "フランス：パリ")
+combo(41, { "イ", "ギ", "リ", "ス" }, "イギリス", "イギリス", 590, "🌍", "イギリス：ロンドン")
+combo(41, { "イ", "タ", "リ", "ア" }, "イタリア", "イタリア", 590, "🌍", "イタリア：ローマ")
+combo(41, { "ド", "イ", "ツ" }, "ドイツ", "ドイツ", 530, "🌍", "ドイツ：ベルリン")
+combo(41, { "エ", "ジ", "プ", "ト" }, "エジプト", "エジプト", 590, "🌍", "エジプト：カイロ")
+combo(41, { "ア", "メ", "リ", "カ" }, "アメリカ", "アメリカ", 590, "🌍", "アメリカ：ワシントン")
+combo(41, { "イ", "ン", "ド" }, "インド", "インド", 530, "🌍", "インド：ニューデリー")
+combo(41, { "チ", "リ" }, "チリ", "チリ", 470, "🌍", "チリ：サンティアゴ")
+combo(41, { "オ", "ー", "ス", "ト", "ラ", "リ", "ア" }, "オーストラリア", "オーストラリア", 770, "🌍", "オーストラリア：キャンベラ")
+combo(41, { "ア", "ル", "ゼ", "ン", "チ", "ン" }, "アルゼンチン", "アルゼンチン", 710, "🌍", "アルゼンチン：ブエノスアイレス")
+combo(41, { "マ", "レ", "ー", "シ", "ア" }, "マレーシア", "マレーシア", 650, "🌍", "マレーシア：クアラルンプール")
+combo(41, { "ス", "リ", "ラ", "ン", "カ" }, "スリランカ", "スリランカ", 650, "🌍", "スリランカ：スリジャヤワルダナプラコッテ")
+combo(41, { "ス", "ペ", "イ", "ン" }, "スペイン", "スペイン", 590, "🌍", "スペイン：マドリード")
+combo(41, { "ロ", "シ", "ア" }, "ロシア", "ロシア", 530, "🌍", "ロシア：モスクワ")
+combo(41, { "カ", "ナ", "ダ" }, "カナダ", "カナダ", 530, "🌍", "カナダ：オタワ")
+combo(41, { "ブ", "ラ", "ジ", "ル" }, "ブラジル", "ブラジル", 590, "🌍", "ブラジル：ブラジリア")
+combo(41, { "ト", "ル", "コ" }, "トルコ", "トルコ", 530, "🌍", "トルコ：アンカラ")
+combo(41, { "ギ", "リ", "シ", "ャ" }, "ギリシャ", "ギリシャ", 590, "🌍", "ギリシャ：アテネ")
+combo(41, { "オ", "ラ", "ン", "ダ" }, "オランダ", "オランダ", 590, "🌍", "オランダ：アムステルダム")
+combo(41, { "ス", "イ", "ス" }, "スイス", "スイス", 530, "🌍", "スイス：ベルン")
+combo(42, { "バ", "ン", "コ", "ク" }, "バンコク", "バンコク", 570, "🏙️", "バンコク：タイ")
+combo(42, { "リ", "マ" }, "リマ", "リマ", 460, "🏙️", "リマ：ペルー")
+combo(42, { "ナ", "イ", "ロ", "ビ" }, "ナイロビ", "ナイロビ", 570, "🏙️", "ナイロビ：ケニア")
+combo(42, { "パ", "リ" }, "パリ", "パリ", 460, "🏙️", "パリ：フランス")
+combo(42, { "ロ", "ン", "ド", "ン" }, "ロンドン", "ロンドン", 570, "🏙️", "ロンドン：イギリス")
+combo(42, { "ロ", "ー", "マ" }, "ローマ", "ローマ", 515, "🏙️", "ローマ：イタリア")
+combo(42, { "ベ", "ル", "リ", "ン" }, "ベルリン", "ベルリン", 570, "🏙️", "ベルリン：ドイツ")
+combo(42, { "カ", "イ", "ロ" }, "カイロ", "カイロ", 515, "🏙️", "カイロ：エジプト")
+combo(42, { "ワ", "シ", "ン", "ト", "ン" }, "ワシントン", "ワシントン", 625, "🏙️", "ワシントン：アメリカ")
+combo(42, { "ニ", "ュ", "ー", "デ", "リ", "ー" }, "ニューデリー", "ニューデリー", 680, "🏙️", "ニューデリー：インド")
+combo(42, { "サ", "ン", "テ", "ィ", "ア", "ゴ" }, "サンティアゴ", "サンティアゴ", 680, "🏙️", "サンティアゴ：チリ")
+combo(42, { "キ", "ャ", "ン", "ベ", "ラ" }, "キャンベラ", "キャンベラ", 625, "🏙️", "キャンベラ：オーストラリア")
+combo(42, { "ブ", "エ", "ノ", "ス", "ア", "イ", "レ", "ス" }, "ブエノスアイレス", "ブエノスアイレス", 790, "🏙️", "ブエノスアイレス：アルゼンチン")
+combo(42, { "ク", "ア", "ラ", "ル", "ン", "プ", "ー", "ル" }, "クアラルンプール", "クアラルンプール", 790, "🏙️", "クアラルンプール：マレーシア")
+combo(42, { "ス", "リ", "ジ", "ャ", "ヤ", "ワ", "ル", "ダ", "ナ", "プ", "ラ", "コ", "ッ", "テ" }, "スリジャヤワルダナプラコッテ", "スリジャヤワルダナプラコッテ", 1120, "🏙️", "スリジャヤワルダナプラコッテ：スリランカ")
+combo(42, { "マ", "ド", "リ", "ー", "ド" }, "マドリード", "マドリード", 625, "🏙️", "マドリード：スペイン")
+combo(42, { "モ", "ス", "ク", "ワ" }, "モスクワ", "モスクワ", 570, "🏙️", "モスクワ：ロシア")
+combo(42, { "オ", "タ", "ワ" }, "オタワ", "オタワ", 515, "🏙️", "オタワ：カナダ")
+combo(42, { "ブ", "ラ", "ジ", "リ", "ア" }, "ブラジリア", "ブラジリア", 625, "🏙️", "ブラジリア：ブラジル")
+combo(42, { "ア", "ン", "カ", "ラ" }, "アンカラ", "アンカラ", 570, "🏙️", "アンカラ：トルコ")
+combo(42, { "ア", "テ", "ネ" }, "アテネ", "アテネ", 515, "🏙️", "アテネ：ギリシャ")
+combo(42, { "ア", "ム", "ス", "テ", "ル", "ダ", "ム" }, "アムステルダム", "アムステルダム", 735, "🏙️", "アムステルダム：オランダ")
+combo(42, { "ベ", "ル", "ン" }, "ベルン", "ベルン", 515, "🏙️", "ベルン：スイス")
+V12.KATA_KANJI = {
+	["タイ"] = "泰",
+	["フランス"] = "仏蘭西",
+	["イギリス"] = "英吉利",
+	["イタリア"] = "伊太利亜",
+	["ドイツ"] = "独逸",
+	["エジプト"] = "埃及",
+	["アメリカ"] = "亜米利加",
+	["インド"] = "印度",
+	["オーストラリア"] = "濠太剌利亜",
+	["アルゼンチン"] = "亜爾然丁",
+	["スペイン"] = "西班牙",
+	["ロシア"] = "露西亜",
+	["カナダ"] = "加奈陀",
+	["ブラジル"] = "伯剌西爾",
+	["トルコ"] = "土耳古",
+	["ギリシャ"] = "希臘",
+	["オランダ"] = "和蘭",
+	["スイス"] = "瑞西",
+}
+
 local COMBO_COLORS = {
 	Color3.fromRGB(170, 240, 170), -- 種類1 緑
 	Color3.fromRGB(255, 210, 230), -- 種類2 ピンク
@@ -2527,6 +2727,8 @@ local COMBO_COLORS = {
 	Color3.fromRGB(255, 180, 230), -- 種類38 英熟語 ピンク
 	Color3.fromRGB(190, 255, 210), -- 種類39 元素記号 ミント
 	Color3.fromRGB(255, 200, 160), -- 種類40 日本語⇄英語 桃
+	Color3.fromRGB(255, 170, 150), -- 種類41 カタカナ国名
+	Color3.fromRGB(170, 200, 255), -- 種類42 カタカナ首都
 }
 
 -- カテゴリ全件コンプリートの特別ボーナス（種類7以降のコレクション系）
@@ -2565,6 +2767,8 @@ local CATEGORY_COMPLETE = {
 	[38] = { name = "📚 英熟語", bonus = 150000 },
 	[39] = { name = "⚗️ 元素記号", bonus = 100000 },
 	[40] = { name = "🔄 日本語⇄英語", bonus = 80000 },
+	[41] = { name = "🌍 国名（カタカナ）", bonus = 80000 },
+	[42] = { name = "🏙️ 首都（カタカナ）", bonus = 80000 },
 }
 
 -- 1文字カテゴリ（干支・虹の色・音階の一部・寿司/魚へん/木へんの一部）は
@@ -2622,9 +2826,10 @@ local REM12 = {
 	callChar = makeRemote("RemoteFunction", "CallChar"),
 	playSound = makeRemote("RemoteEvent", "PlaySound"),
 	convertPair = makeRemote("RemoteFunction", "ConvertPair"),
+	saveSlots = makeRemote("RemoteFunction", "SaveSlots"),
+	bagAction = makeRemote("RemoteFunction", "BagAction"),
 }
 local savePlayer -- 後で定義（石板の保存に使う）
-
 -- ===== プレイヤーの状態 =====
 local playerState = {} -- [player] = { training, shoe, machine, expand, discovered... }
 local bases = {}
@@ -2811,8 +3016,13 @@ local function applySpeed(player)
 	end
 	local trainingLevel = trainingLevelOf(state.training)
 	local speed = BASE_WALKSPEED + trainingLevel * SPEED_PER_LEVEL
-		+ state.shoe * 2
+		+ state.shoe * 2 + (state.legLevel or 0)
 	speed = math.min(MAX_SPEED, speed)
+	-- 卵を複数運ぶと重くて少し遅くなる（2個目から1個ごとに-0.8）
+	local eggCount = V12.carryCount(player)
+	for i = 2, eggCount do
+		speed = speed - (V12.CARRY_SLOW[i - 1] or 1.8)
+	end
 	-- ガチャのアクセサリー（1つだけ装備。速さ+1〜+2、上限+2）
 	local accDef = state.equippedAccessory
 		and V12.ACCESSORIES[state.equippedAccessory]
@@ -2955,6 +3165,72 @@ end
 local world = Instance.new("Folder")
 world.Name = "MojiGame"
 world.Parent = workspace
+
+-- ===== ヘッドライト（買い切りの装備）=====
+-- 夜だけ自動でつき、サーチライトのように進む方向だけを照らす。
+-- 少し見やすくなる程度で、夜が昼になるほど明るくしない
+-- （SpotLight 範囲42・角度34度・明るさ1.15）。
+-- 向きと点灯の更新は空の状態のところのループで行う。
+V12.headlights = {} -- [player] = {part, light, lens, dir}
+function V12.applyHeadlight(player)
+	local old = V12.headlights[player]
+	if old then
+		if old.part then old.part:Destroy() end
+		if old.lamp then old.lamp:Destroy() end
+		V12.headlights[player] = nil
+	end
+	local state = playerState[player]
+	local character = player.Character
+	if not state or not state.headlight or not character then
+		return
+	end
+	local head = character:FindFirstChild("Head")
+		or character:FindFirstChild("HumanoidRootPart")
+	if not head then
+		return
+	end
+	-- 頭の前の小さなランプ（見た目。他のプレイヤーからも見える）
+	local lamp = Instance.new("Part")
+	lamp.Name = "MojiHeadlightLamp"
+	lamp.Size = Vector3.new(0.55, 0.4, 0.3)
+	lamp.Color = Color3.fromRGB(45, 45, 55)
+	lamp.Material = Enum.Material.SmoothPlastic
+	lamp.Anchored = false
+	lamp.CanCollide = false
+	lamp.CanQuery = false
+	lamp.CanTouch = false
+	lamp.Massless = true
+	lamp.CFrame = head.CFrame * CFrame.new(0, 0.42, -0.62)
+	lamp.Parent = character
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = head
+	weld.Part1 = lamp
+	weld.Parent = lamp
+	-- 光源は向きを自由に変えられるよう独立した部品にする
+	-- （進む方向へ毎フレーム向け直す。見えない・当たらない）
+	local part = Instance.new("Part")
+	part.Name = "MojiHeadlight"
+	part.Size = Vector3.new(0.2, 0.2, 0.2)
+	part.Transparency = 1
+	part.Anchored = true
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
+	part.CFrame = head.CFrame * CFrame.new(0, 0.42, -0.8)
+	part.Parent = character
+	local light = Instance.new("SpotLight")
+	light.Name = "HeadlightSpot"
+	light.Face = Enum.NormalId.Front -- 部品の正面（-Z）へ照らす
+	light.Angle = 34 + (state.headlightAngle or 0) * 5
+	light.Range = 42 + (state.headlightRange or 0) * 6
+	light.Brightness = 1.15
+	light.Color = Color3.fromRGB(255, 240, 205)
+	light.Shadows = false
+	light.Enabled = false -- 夜のループで点灯する
+	light.Parent = part
+	V12.headlights[player] = { part = part, light = light,
+		lamp = lamp, dir = nil }
+end
 
 -- ===== ガチャのアクセサリー（体につける見た目）=====
 -- サーバー側で部品を付けるので、他のプレイヤーからも見える。
@@ -3210,6 +3486,40 @@ do
 			Color3.fromRGB(255, 120, 160), world)
 	end
 end
+-- カタカナエリアの地面（北へ横に広げた別の道）。
+-- 本体 x=-20〜200、z=125〜275。入口の通路 x=70〜110、z=110〜125。
+do
+	local theme = V12.THEMES[11]
+	local branch = makePart("KatakanaGround", Vector3.new(220, 1, 150),
+		Vector3.new(90, -0.5, 200), theme.ground, world)
+	branch.Material = theme.material
+	local path = makePart("KatakanaPath", Vector3.new(40, 1, 16),
+		Vector3.new(90, -0.5, 117.5), Color3.fromRGB(255, 240, 200), world)
+	path.Material = Enum.Material.SmoothPlastic
+	for _, side in ipairs({ -1, 1 }) do
+		makePart("KatakanaGatePost", Vector3.new(3, 14, 3),
+			Vector3.new(90 + side * 21, 7, 112),
+			Color3.fromRGB(230, 80, 90), world)
+	end
+	-- カタカナの飾りブロック（ア・カ・サ・タ・ナ）
+	for i, char in ipairs({ "ア", "カ", "サ", "タ", "ナ" }) do
+		local block = makePart("KatakanaBlock", Vector3.new(6, 6, 6),
+			Vector3.new(-5 + i * 38, 3, 262),
+			Color3.fromHSV((i * 0.17) % 1, 0.55, 1), world)
+		block.CanCollide = false
+		local gui = Instance.new("SurfaceGui")
+		gui.Face = Enum.NormalId.Front
+		gui.Parent = block
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, 0, 1, 0)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.SourceSansBold
+		label.TextScaled = true
+		label.TextColor3 = Color3.fromRGB(255, 255, 255)
+		label.Text = char
+		label.Parent = gui
+	end
+end
 -- 地面の側面（茶色の土。元のMapの側面の色とスタッズ柄テクスチャ）
 do
 	local dirtColor = Color3.fromRGB(106, 57, 9)
@@ -3269,7 +3579,17 @@ do
 	boundaryWall(Vector3.new(92, 80, 2), Vector3.new(156, 40, -124))
 	boundaryWall(Vector3.new(2, 80, 16), Vector3.new(69, 40, -117.5))
 	boundaryWall(Vector3.new(2, 80, 16), Vector3.new(111, 40, -117.5))
-	boundaryWall(Vector3.new(1324, 80, 2), Vector3.new(580, 40, 111))
+	-- 北の壁はカタカナエリア入口（x=70〜110）だけ開ける
+	boundaryWall(Vector3.new(152, 80, 2), Vector3.new(-6, 40, 111))
+	boundaryWall(Vector3.new(1132, 80, 2), Vector3.new(676, 40, 111))
+	-- カタカナエリア外周（x=-20〜200、z=125〜275）と通路の脇
+	boundaryWall(Vector3.new(2, 80, 154), Vector3.new(-21, 40, 200))
+	boundaryWall(Vector3.new(2, 80, 154), Vector3.new(201, 40, 200))
+	boundaryWall(Vector3.new(224, 80, 2), Vector3.new(90, 40, 276))
+	boundaryWall(Vector3.new(92, 80, 2), Vector3.new(24, 40, 124))
+	boundaryWall(Vector3.new(92, 80, 2), Vector3.new(156, 40, 124))
+	boundaryWall(Vector3.new(2, 80, 16), Vector3.new(69, 40, 117.5))
+	boundaryWall(Vector3.new(2, 80, 16), Vector3.new(111, 40, 117.5))
 end
 
 -- 川（2本）と橋。川の中は足が遅くなるので、橋を渡るのが近道
@@ -3459,6 +3779,274 @@ local function nearRiver(x)
 	return false
 end
 
+-- 落とし穴のランダム配置（サーバー開始時＋夜明けごと）。
+-- 達也「意地悪なところに置いていいよw 草の中とかさw」。
+-- 本体5個は東西の帯に1個ずつ、6個目はアルファベット側。
+-- 候補は意地悪な場所を優先する:
+--   草むらの中（手がかりが草に隠れて見えにくい）35%
+--   門・橋・壁の隙間・境目の壁の手前など、通る場所 35%
+--   巣から安全地帯への逃げ道・丘の麓 20%
+--   ふつうの野原 10%
+-- ただし理不尽すぎない最低限は守る: 卵のすぐそば（盗む判定の
+-- 距離9＋穴の半径4.2より内側）・門の真ん前・石碑の真上・
+-- 隠し卵のそば・川の中と橋の上・丘の上・壁や飾りの中・
+-- プレイヤーの足元には置かない。手がかりの円と小石は残る。
+do
+	local PIT_BANDS = { -- 本体の穴ごとのxの範囲（西から東へ1個ずつ）
+		{ 35, 285 }, { 305, 545 }, { 565, 805 },
+		{ 825, 1045 }, { 1065, 1215 },
+	}
+	local GATE_XS = { 165, 315, 465, 615, 765, 915, 1065 }
+	local STONE_SPOTS = { -- 石碑（安全地帯＋門の手前。門3は西岸）
+		{ 0, 12 }, { 151, 14 }, { 301, 14 }, { 431, 14 },
+		{ 601, 14 }, { 751, 14 }, { 901, 14 }, { 1051, 14 },
+	}
+	local function distSq(x, z, ox, oz)
+		local dx, dz = x - ox, z - oz
+		return dx * dx + dz * dz
+	end
+	local function pitSpotClear(x, z, selfIndex)
+		-- 置ける地面の範囲（本体かアルファベット側）
+		local inMain = x >= 20 and x <= 1230 and z >= -98 and z <= 98
+		local inAlphabet = x >= -8 and x <= 188
+			and z >= -445 and z <= -132
+		if not inMain and not inAlphabet then
+			return false
+		end
+		for zoneIndex = 1, #ZONES do -- 卵のすぐそばは避ける
+			for _, egg in ipairs(zoneLayouts[zoneIndex].eggs) do
+				if distSq(x, z, egg.x, egg.z) < 14 * 14 then
+					return false
+				end
+			end
+		end
+		for _, spot in ipairs(HIDDEN_CENTERS) do -- 隠し卵のそば
+			if distSq(x, z, spot.x, spot.z) < 18 * 18 then
+				return false
+			end
+		end
+		for _, hill in ipairs(hills) do -- 丘の上と坂道（麓はOK）
+			local avoid = hill.r + 3
+			if distSq(x, z, hill.x, hill.z) < avoid * avoid then
+				return false
+			end
+		end
+		for _, river in ipairs(RIVERS) do -- 川の中と橋の上（たもとはOK）
+			if x > river.x1 - 3 and x < river.x2 + 3 then
+				return false
+			end
+		end
+		for _, gateX in ipairs(GATE_XS) do -- 門の真ん前（近くはOK）
+			if math.abs(x - gateX) < 10 then
+				return false
+			end
+		end
+		if math.abs(z + 275) < 7 and x > -20 and x < 200 then
+			return false -- アルファベット境目の壁の中・真ん前
+		end
+		for _, spot in ipairs(STONE_SPOTS) do -- 石碑の真上
+			if distSq(x, z, spot[1], spot[2]) < 9 * 9 then
+				return false
+			end
+		end
+		for zoneIndex = 1, #ZONES do
+			local zone = ZONES[zoneIndex]
+			local wallX = zone.x - 22
+			local gapZ = (zone.z or 0) + zoneLayouts[zoneIndex].gapZ
+			-- 壁の隙間そのものと、ツタを登り切った着地点は避ける
+			if distSq(x, z, wallX, gapZ) < 8 * 8 then
+				return false
+			end
+			for _, side in ipairs({ -1, 1 }) do
+				if distSq(x, z, wallX,
+					gapZ + side * V12.CLIMB_OFFSET) < 9 * 9 then
+					return false
+				end
+			end
+		end
+		if distSq(x, z, 58, -62) < 12 * 12 then
+			return false -- 金の卵が出る場所の真上
+		end
+		for _, obstacle in ipairs(obstacles) do -- 木・岩・壁・飾りの中
+			local avoid = obstacle.r + 4.5
+			if distSq(x, z, obstacle.x, obstacle.z) < avoid * avoid then
+				return false
+			end
+		end
+		for index, other in ipairs(V12.PITS) do -- 他の穴と重ならない
+			if index ~= selfIndex
+				and distSq(x, z, other.x, other.z) < 40 * 40 then
+				return false
+			end
+		end
+		for _, player in ipairs(Players:GetPlayers()) do
+			local character = player.Character
+			local root = character
+				and character:FindFirstChild("HumanoidRootPart")
+			if root and distSq(x, z, root.Position.X, root.Position.Z)
+				< 16 * 16 then
+				return false -- 夜明けに足元へ湧いて即落ち、を防ぐ
+			end
+		end
+		return true
+	end
+	-- 意地悪な候補を1つ作る。index=6はアルファベット側。
+	local function pitCandidate(index)
+		local band = PIT_BANDS[index]
+		local function inBand(x)
+			return band and x >= band[1] - 30 and x <= band[2] + 30
+		end
+		local roll = math.random(1, 100)
+		if roll <= 35 then -- 草むらの中（手がかりが隠れる）
+			local spots = {}
+			for _, patch in ipairs(grassPatches) do
+				local ok = (index == 6 and patch.zoneIndex >= 9)
+					or (index < 6 and patch.zoneIndex <= 8
+						and inBand(patch.x))
+				if ok then
+					table.insert(spots, patch)
+				end
+			end
+			if #spots > 0 then
+				local patch = spots[math.random(#spots)]
+				local angle = math.random() * math.pi * 2
+				local dist = math.random() * 6
+				return patch.x + math.cos(angle) * dist,
+					patch.z + math.sin(angle) * dist
+			end
+		elseif roll <= 70 then -- 通る場所の手前（門・橋・隙間）
+			local spots = {}
+			if index == 6 then
+				-- 境目の壁の隙間（x=74〜106、z=-275）の南北
+				for _, side in ipairs({ -1, 1 }) do
+					table.insert(spots, { 90 + math.random(-6, 6),
+						-275 + side * math.random(11, 19) })
+				end
+				-- 入口から北へ逃げる通路の途中
+				table.insert(spots, { math.random(78, 102),
+					math.random(-190, -140) })
+				-- 狭い隙間の壁（アルファベット側）の手前
+				for zoneIndex = 9, 10 do
+					local zone = ZONES[zoneIndex]
+					local gapZ = zone.z
+						+ zoneLayouts[zoneIndex].gapZ
+					for _, side in ipairs({ -1, 1 }) do
+						table.insert(spots,
+							{ zone.x - 22 + side * math.random(9, 15),
+								gapZ + math.random(-4, 4) })
+					end
+				end
+			else
+				for _, gateX in ipairs(GATE_XS) do -- 門の近く
+					for _, side in ipairs({ -1, 1 }) do
+						local x = gateX + side * math.random(12, 24)
+						if inBand(x) then
+							table.insert(spots,
+								{ x, math.random(-16, 16) })
+						end
+					end
+				end
+				for _, river in ipairs(RIVERS) do -- 橋のたもと
+					for _, bridgeZ in ipairs(river.bridges) do
+						for _, side in ipairs({ -1, 1 }) do
+							local x = (side < 0)
+								and river.x1 - math.random(8, 14)
+								or river.x2 + math.random(8, 14)
+							if inBand(x) then
+								table.insert(spots, { x,
+									bridgeZ + math.random(-4, 4) })
+							end
+						end
+					end
+				end
+				for zoneIndex = 1, 8 do -- 狭い隙間の壁の手前
+					local zone = ZONES[zoneIndex]
+					local gapZ = zoneLayouts[zoneIndex].gapZ
+					for _, side in ipairs({ -1, 1 }) do
+						local x = zone.x - 22
+							+ side * math.random(9, 15)
+						if inBand(x) then
+							table.insert(spots,
+								{ x, gapZ + math.random(-4, 4) })
+						end
+					end
+				end
+			end
+			if #spots > 0 then
+				local spot = spots[math.random(#spots)]
+				return spot[1], spot[2]
+			end
+		elseif roll <= 90 then -- 逃げ道の途中・丘の麓
+			if index == 6 then
+				-- 巣から北（入口）へ逃げる途中
+				local zone = ZONES[math.random(9, 10)]
+				return zone.x + math.random(-16, 16),
+					zone.z + math.random(26, 48)
+			end
+			local spots = {}
+			for zoneIndex = 1, 8 do
+				local zone = ZONES[zoneIndex]
+				local x = zone.x - math.random(20, 38)
+				if inBand(x) then -- 巣から西へ逃げる途中
+					table.insert(spots,
+						{ x, math.random(-20, 20) })
+				end
+			end
+			for _, hill in ipairs(hills) do
+				if hill.zoneIndex <= 8 then
+					local x = hill.x - hill.r - math.random(8, 14)
+					if inBand(x) then -- 丘の西の麓（坂道の下）
+						table.insert(spots,
+							{ x, hill.z + math.random(-5, 5) })
+					end
+				end
+			end
+			if #spots > 0 then
+				local spot = spots[math.random(#spots)]
+				return spot[1], spot[2]
+			end
+		end
+		-- ふつうの野原（残り10%と、候補が作れなかったとき）
+		if index == 6 then
+			return math.random(-5, 185), math.random(-440, -140)
+		end
+		return math.random(band[1], band[2]), math.random(-92, 92)
+	end
+	local function movePitClue(pit)
+		if pit.disc then
+			pit.disc.CFrame = CFrame.new(pit.x, 0.12, pit.z)
+				* CFrame.Angles(0, 0, math.rad(90))
+			pit.disc.Color = themeOf(pit.x, pit.z).pit
+		end
+		if pit.pebbles then
+			for i, pebble in ipairs(pit.pebbles) do
+				local angle = (i / #pit.pebbles) * math.pi * 2
+					+ math.random() * 0.6 - 0.3
+				local dist = 5.2 + math.random() * 1.2
+				pebble.Position = Vector3.new(
+					pit.x + math.cos(angle) * dist, 0.25,
+					pit.z + math.sin(angle) * dist)
+			end
+		end
+	end
+	function V12.relocatePits()
+		for index, pit in ipairs(V12.PITS) do
+			for _ = 1, 300 do
+				local x, z = pitCandidate(index)
+				-- 前の場所から25以上離れた所だけ採用（毎回変わる）
+				if distSq(x, z, pit.x, pit.z) >= 25 * 25
+					and pitSpotClear(x, z, index) then
+					pit.x, pit.z = x, z
+					break
+				end
+			end
+			movePitClue(pit)
+		end
+	end
+	-- サーバー開始時の配置（木や飾りを散らす前なので、そちらが穴を避ける）
+	V12.relocatePits()
+end
+
 local rng = Random.new(20261224)
 local function scatter(count, makeOne)
 	local placed = 0
@@ -3565,7 +4153,9 @@ do
 		disc.Size = Vector3.new(0.3, 11, 11)
 		disc.CFrame = CFrame.new(pit.x, 0.12, pit.z)
 			* CFrame.Angles(0, 0, math.rad(90))
-		disc.Color = themeOf(pit.x).pit
+		disc.Color = themeOf(pit.x, pit.z).pit
+		pit.disc = disc -- 夜明けの移動で一緒に動かす
+		pit.pebbles = {}
 		disc.Transparency = 0.35
 		disc.Anchored = true
 		disc.CanCollide = false
@@ -3593,6 +4183,7 @@ do
 			pebble.CanQuery = false
 			pebble.CastShadow = false
 			pebble.Parent = world
+			table.insert(pit.pebbles, pebble)
 		end
 	end
 end
@@ -4236,21 +4827,68 @@ local EXPAND_FLOOR = {
 	{ depth = 44, zOffset = 0, width = 50, xOffset = -7 },
 }
 
+-- スロット番号と階の対応: 1〜36=1階、37〜48=二階、49〜60=三階。
+-- セーブは文字の並び順だけを保存するので、読み込み時に
+-- 1階→二階→三階の順で詰め直され、配置が保たれる。
+function V12.floorOfSlot(index)
+	if index > 36 + V12.FLOOR_SLOTS then
+		return 3
+	elseif index > 36 then
+		return 2
+	end
+	return 1
+end
+
+-- 置ける文字の総数（1階の拡張分＋二階・三階の分）
+function V12.slotCapacity(state)
+	local total = EXPAND_SLOTS[(state and state.expand or 0) + 1]
+	if state and state.secondFloor then
+		total = total + V12.FLOOR_SLOTS
+	end
+	if state and state.thirdFloor then
+		total = total + V12.FLOOR_SLOTS
+	end
+	return total
+end
+
 local function slotPosition(base, index)
-	local cell = SLOT_ORDER[index]
-	return base.center + Vector3.new(-2 - 10.5 + cell.col * 7, 1.25,
-		-16.25 + cell.row * 6.5)
+	if index <= 36 then
+		local cell = SLOT_ORDER[index]
+		return base.center + Vector3.new(-2 - 10.5 + cell.col * 7, 1.25,
+			-16.25 + cell.row * 6.5)
+	end
+	-- 二階・三階: 4列×3行。南側の列（階段のレーン z=-20.5）には
+	-- 置かず、階段と重ならない。南の行から順に並ぶ。
+	local localIndex = index - 36
+	local floor = 2
+	if localIndex > V12.FLOOR_SLOTS then
+		localIndex = localIndex - V12.FLOOR_SLOTS
+		floor = 3
+	end
+	local col = (localIndex - 1) % 4
+	local row = math.floor((localIndex - 1) / 4)
+	-- 床の上面は二階9.5・三階18.3。台座（厚さ0.5）の中心を置く
+	local padY = floor == 2 and 9.75 or 18.55
+	return base.center + Vector3.new(-12.5 + col * 7, padY,
+		-3.25 + row * 6.5)
 end
 
 local function activateSlots(base, count)
-	for index = 1, 36 do
+	-- count は1階の枠数。二階・三階の枠は所有者の状態で決まる
+	-- （退出・リセット時は所有者なし／状態初期化済みで消える）。
+	local state = base.owner and playerState[base.owner]
+	for index = 1, 36 + V12.FLOOR_SLOTS * 2 do
 		local slot = base.slots[index]
-		if index <= count and not slot.pad then
+		local floor = V12.floorOfSlot(index)
+		local active = (floor == 1 and index <= count)
+			or (floor == 2 and state and state.secondFloor == true)
+			or (floor == 3 and state and state.thirdFloor == true)
+		if active and not slot.pad then
 			slot.pad = makePart("Slot", Vector3.new(6, 0.5, 6),
 				slotPosition(base, index), Color3.fromRGB(255, 255, 255),
 				base.model)
 			slot.active = true
-		elseif index > count and slot.pad then
+		elseif not active and slot.pad then
 			slot.pad:Destroy()
 			slot.pad = nil
 			slot.active = false
@@ -4278,7 +4916,11 @@ end
 -- お店で買えるもの
 local SHOP_DEFS = {
 	{ kind = "shoe", icon = "👟", name = "くつアップグレード",
-		desc = "足が速くなる" },
+		desc = "足が速くなる（Lvごとに速さ+2）" },
+	{ kind = "leg", icon = "🦵", name = "あしレベルアップ",
+		desc = "足そのものが速くなる（Lvごとに速さ+1、最大Lv5）。くつ・訓練と重なる" },
+	{ kind = "carry", icon = "🎒", name = "かばんレベルアップ",
+		desc = "同時に運べる卵が増える（最大5個）。複数運ぶと守り手も増えて少し遅くなり、捕まれば全部落とす" },
 	{ kind = "expand", icon = "🏠", name = "基地を広げる",
 		desc = "置ける文字が増える" },
 	{ kind = "machine", icon = "🏃", name = "マシンLvアップ",
@@ -4286,13 +4928,13 @@ local SHOP_DEFS = {
 	{ kind = "omamori", icon = "🧧", name = "おまもり",
 		desc = "ほしい文字が出やすくなる" },
 	{ kind = "hint", icon = "💡", name = "ヒント",
-		desc = "図鑑と合言葉のヒントが詳しくなる" },
+		desc = "次の門の合言葉と図鑑のヒントが詳しくなる（門を開けるとゼロに戻って、門ごとに買い直し）" },
 	{ kind = "wall", icon = "🪨", name = "石板の壁を広げる",
 		desc = "飾れる石板が増える" },
 	{ kind = "second", icon = "🏠", name = "二階建て",
-		desc = "基地に二階が建つ（四字熟語・ことわざを完成させると無料）" },
+		desc = "基地に二階が建って、文字を12個多く置ける（四字熟語・ことわざを完成させると無料）" },
 	{ kind = "third", icon = "🏯", name = "三階建て",
-		desc = "二階の上に三階が建つ" },
+		desc = "二階の上に三階が建って、文字をさらに12個置ける" },
 	{ kind = "dragon", icon = "🐉", name = "金の龍像",
 		desc = "基地に置く金の像。段階で豪華に" },
 	{ kind = "bell", icon = "🔔", name = "黄金の空を呼ぶ鈴",
@@ -4305,6 +4947,14 @@ local SHOP_DEFS = {
 		desc = "打ち上げると120秒、幸運アップでレアが出やすい（消耗品）" },
 	{ kind = "gild", icon = "✨", name = "金文字チケット",
 		desc = "組み合わせ台で文字・石板を金色に（収入1.5倍）" },
+	{ kind = "headlight", icon = "🔦", name = "ヘッドライト",
+		desc = "買い切り。夜になると自動でついて、進む方向だけを少し照らす。夜は守り手が強いけどレアが出やすい" },
+	{ kind = "hlrange", icon = "🔦", name = "ヘッドライト・距離",
+		desc = "" },
+	{ kind = "hlangle", icon = "🔦", name = "ヘッドライト・範囲",
+		desc = "" },
+	{ kind = "hlreset", icon = "🔦", name = "ヘッドライト・振り直し",
+		desc = "" },
 	{ kind = "gacha", icon = "🎰", name = "ガチャ",
 		desc = "景品一覧と確率は下のとおり（ハズレなし）" },
 	{ kind = "gacha10", icon = "🎰", name = "ガチャ10連",
@@ -4373,6 +5023,12 @@ local function shopPrice(kind, state)
 	if kind == "shoe" then
 		local level = state and state.shoe or 0
 		return SHOE_PRICES[level + 1] -- 最大Lv6で打ち止め
+	elseif kind == "leg" then
+		local level = state and state.legLevel or 0
+		return V12.LEG_PRICES[level + 1] -- 最大Lv5で打ち止め
+	elseif kind == "carry" then
+		local level = state and state.carryLevel or 0
+		return V12.CARRY_PRICES[level + 1] -- 最大Lv4（5個）で打ち止め
 	elseif kind == "expand" then
 		local level = state and state.expand or 0
 		return EXPAND_PRICES[level + 1]
@@ -4395,25 +5051,25 @@ local function shopPrice(kind, state)
 			return nil -- 二階建てが先。買ったら打ち止め
 		end
 		return V12.THIRD_FLOOR_PRICE
-	elseif kind == "lion" then
-		for i = 1, 10 do -- たてがみ
-			local angle = (i / 10) * math.pi * 2
-			guardPart(model, position, "Part", Enum.PartType.Ball,
-				Vector3.new(2.2 * u, 2.2 * u, 1.6 * u),
-				Vector3.new(math.cos(angle) * 3.4 * u,
-					0.4 * u + math.sin(angle) * 3.4 * u, -2.2 * u),
-				Color3.fromRGB(190, 110, 40))
+	elseif kind == "headlight" then
+		if not state or state.headlight then
+			return nil -- 買い切り（持っていたら打ち止め）
 		end
-		guardPart(model, position, "Part", Enum.PartType.Ball, -- 鼻先
-			Vector3.new(3 * u, 2 * u, 1.6 * u),
-			Vector3.new(0, -1.2 * u, -3.6 * u),
-			Color3.fromRGB(255, 240, 215))
-		for i = 1, 3 do -- 先に房のあるしっぽ
-			guardPart(model, position, "Part", Enum.PartType.Ball,
-				Vector3.new(1 * u, 1 * u, 1 * u),
-				Vector3.new(0, (-0.8 + i) * u, (3.6 + i * 0.4) * u),
-				i == 3 and Color3.fromRGB(190, 110, 40) or spec.color)
+		return V12.HEADLIGHT_PRICE
+	elseif kind == "hlrange" or kind == "hlangle" then
+		if not state or not state.headlight then
+			return nil
 		end
+		local total = (state.headlightRange or 0)
+			+ (state.headlightAngle or 0)
+		return V12.HEADLIGHT_MOD_PRICES[total + 1] -- 合計10回まで
+	elseif kind == "hlreset" then
+		if not state or not state.headlight
+			or ((state.headlightRange or 0)
+				+ (state.headlightAngle or 0)) == 0 then
+			return nil
+		end
+		return V12.HEADLIGHT_RESET_PRICE
 	elseif kind == "dragon" then
 		local level = state and state.dragonLevel or 0
 		return V12.DRAGON_PRICES[level + 1]
@@ -4476,7 +5132,7 @@ local function updateMachineLabels(base)
 	end
 	treadmill.monitorText.Text = "マシン Lv" .. machineLevel
 		.. "\n効率 " .. MACHINE_MULT[machineLevel] .. "倍"
-	-- グレードごとの色: Lv1灰色+赤 / Lv2青 / Lv3緑 / Lv4紫 / Lv5金
+	-- グレードごとの色: Lv1灰色+赤 / Lv2青 / Lv3緑 / Lv4紫 / Lv5金 / Lv6白金 / Lv7虹色っぽい赤紫
 	local styles = {
 		{ frame = Color3.fromRGB(50, 50, 65),
 			rail = Color3.fromRGB(90, 90, 110),
@@ -4513,6 +5169,20 @@ local function updateMachineLabels(base)
 			motor = Color3.fromRGB(230, 170, 40),
 			stripe = Color3.fromRGB(255, 220, 90),
 			accent = Color3.fromRGB(255, 215, 70) },
+		{ frame = Color3.fromRGB(210, 220, 235),
+			rail = Color3.fromRGB(240, 250, 255),
+			console = Color3.fromRGB(170, 190, 215),
+			screen = Color3.fromRGB(160, 255, 255),
+			motor = Color3.fromRGB(120, 220, 255),
+			stripe = Color3.fromRGB(255, 255, 255),
+			accent = Color3.fromRGB(140, 240, 255) },
+		{ frame = Color3.fromRGB(120, 30, 90),
+			rail = Color3.fromRGB(255, 90, 200),
+			console = Color3.fromRGB(90, 20, 110),
+			screen = Color3.fromRGB(255, 240, 120),
+			motor = Color3.fromRGB(255, 70, 90),
+			stripe = Color3.fromRGB(255, 200, 90),
+			accent = Color3.fromRGB(255, 120, 230) },
 	}
 	local style = styles[math.clamp(machineLevel, 1, #styles)]
 	treadmill.frame.Color = style.frame
@@ -4542,12 +5212,15 @@ local function updateMachineLabels(base)
 	end
 	-- Lv4 からマシン全体がほんのり光り、Lv5 は金色に強く光る
 	treadmill.light.Color = style.accent
-	treadmill.light.Brightness = machineLevel >= 5 and 2 or 1.2
+	treadmill.light.Brightness = machineLevel >= 7 and 3.2
+		or (machineLevel >= 6 and 2.6 or (machineLevel >= 5 and 2 or 1.2))
 	treadmill.light.Enabled = machineLevel >= 4
-	-- Lv5 だけ、モニターの上に金の玉飾りと星屑
+	-- Lv5から、モニターの上に玉飾りと星屑（色はグレード色）
 	for _, orb in ipairs(treadmill.crownOrbs) do
+		orb.Color = style.accent
 		orb.Transparency = machineLevel >= 5 and 0 or 1
 	end
+	treadmill.sparkles.SparkleColor = style.accent
 	treadmill.sparkles.Enabled = machineLevel >= 5
 end
 
@@ -4563,7 +5236,7 @@ for i = 1, 4 do
 		index = i, owner = nil, center = center, model = model,
 		floor = floor, slots = {},
 	}
-	for index = 1, 36 do
+	for index = 1, 36 + V12.FLOOR_SLOTS * 2 do
 		base.slots[index] = { index = index, pad = nil, active = false,
 			pet = nil }
 	end
@@ -4768,8 +5441,20 @@ local function renderTablets(base)
 		local len = utf8.len(tablet.text) or 1
 		-- 長い文章ほど石板が縦に大きくなる（複数行で書かれる）
 		local height = math.min(2.5, 1.9 + math.floor((len - 1) / 8) * 0.35)
+		-- 石板の行はフロアに合わせて並ぶ（床の板に食い込まない高さ）。
+		-- 二階だけなら1階2行＋二階4行、三階まであるなら各階2行ずつ。
+		local rowY
+		if state.thirdFloor then
+			rowY = ({ 2.6, 5.4, 11.2, 14.0, 20.0, 22.8 })[row + 1]
+				or 22.8
+		elseif state.secondFloor then
+			rowY = ({ 2.6, 5.4, 10.8, 12.7, 14.6, 16.4 })[row + 1]
+				or 16.4
+		else
+			rowY = 2.4 + row * 2.7
+		end
 		local pos = base.center + Vector3.new(wallX + 0.7,
-			2.4 + row * 2.7, (col - (cols - 1) / 2) * 6.8)
+			rowY, (col - (cols - 1) / 2) * 6.8)
 		if tablet.gold then
 			-- レシピ完成の金枠（暗い石＋金の縁）
 			local frame = makePart("TabletFrame",
@@ -4956,17 +5641,28 @@ end
 
 -- 基地の見た目を状態に合わせて作り直す（壁・二階/三階・屋根色・
 -- 旗・龍像・記念碑）。所有者がいなければ初期状態に戻す。
+-- 二階・三階の形（2026-12-28 達也「3階に行く階段がない」への修正）:
+-- 旧・三階への階段は三階の床の真下にあって頭がぶつかり登れなかった。
+-- 階段は基地の南側レーン（z=-20.5、1階の文字と重ならない場所）に
+-- 一直線で置く。1階の東はしから西へ上がって二階の西の踊り場へ、
+-- 二階を東へ歩いて東のバルコニーから、同じレーンの上の階段で
+-- 三階の西の踊り場へ上がる。段差は約0.75、幅4.2でスマホでも登りやすい。
+-- 二階・三階には文字の台座が各12個並ぶ（slotPosition参照）。
 local function applyBaseDecor(base)
 	local state = base.owner and playerState[base.owner]
-	-- 石板の壁（幅と西位置）
+	-- 石板の壁（幅と西位置。三階まであるなら壁も高くなる）
 	local cols = V12.WALL_COLS[(state and state.wallLevel or 0) + 1]
 	local wallDepth = (cols - 1) * 6.8 + 7.5
 	local wallX = tabletWallX(state)
-	base.tabletWall.Size = Vector3.new(1, 17, wallDepth)
-	base.tabletWall.Position = base.center + Vector3.new(wallX, 8.5, 0)
+	local wallHeight = (state and state.thirdFloor) and 26 or 17
+	base.tabletWall.Size = Vector3.new(1, wallHeight, wallDepth)
+	base.tabletWall.Position = base.center
+		+ Vector3.new(wallX, wallHeight / 2, 0)
 	base.tabletWallTop.Size = Vector3.new(1.6, 0.8, wallDepth + 1)
 	base.tabletWallTop.Position = base.center
-		+ Vector3.new(wallX, 17.4, 0)
+		+ Vector3.new(wallX, wallHeight + 0.4, 0)
+	-- 二階・三階の文字枠を状態に合わせる
+	activateSlots(base, EXPAND_SLOTS[(state and state.expand or 0) + 1])
 	-- 二階・三階・屋根・旗
 	if base.floorModel then
 		base.floorModel:Destroy()
@@ -4981,51 +5677,125 @@ local function applyBaseDecor(base)
 	model.Parent = base.model
 	base.floorModel = model
 	local color = BASE_COLORS[base.index]
-	local roofY = 17.8
-	if state and state.secondFloor then
-		-- 二階の床（基地の西半分）
-		makePart("SecondFloorSlab", Vector3.new(17, 1, 21),
-			base.center + Vector3.new(-8.5, 9, 0), color, model)
-		for _, offset in ipairs({
-			Vector3.new(-16, 13.4, -9.8), Vector3.new(-16, 13.4, 9.8),
-			Vector3.new(-1, 13.4, -9.8), Vector3.new(-1, 13.4, 9.8),
+	local wood = Color3.fromRGB(150, 110, 80)
+	local stairColor = Color3.fromRGB(160, 120, 85)
+	local roofY = 18.4
+
+	-- 床の板（x1〜x2、z1〜z2、上面が yTop）
+	local function slab(name, x1, x2, z1, z2, yTop)
+		return makePart(name, Vector3.new(x2 - x1, 1, z2 - z1),
+			base.center + Vector3.new((x1 + x2) / 2, yTop - 0.5,
+				(z1 + z2) / 2), color, model)
+	end
+	-- 手すり（軸に平行な直線だけ）。yTop は立っている床の上面
+	local function rail(x1, z1, x2, z2, yTop)
+		local length = math.sqrt((x2 - x1) ^ 2 + (z2 - z1) ^ 2)
+		makePart("Rail", Vector3.new(
+			math.max(math.abs(x2 - x1), 0.3), 0.3,
+			math.max(math.abs(z2 - z1), 0.3)),
+			base.center + Vector3.new((x1 + x2) / 2, yTop + 1.5,
+				(z1 + z2) / 2), wood, model)
+		local posts = math.max(1, math.floor(length / 6))
+		for i = 0, posts do
+			local t = i / posts
+			makePart("RailPost", Vector3.new(0.3, 1.5, 0.3),
+				base.center + Vector3.new(x1 + (x2 - x1) * t,
+					yTop + 0.75, z1 + (z2 - z1) * t), wood, model)
+		end
+	end
+	-- 南側レーンの階段。東はし（x=11.5）から西へ上がり、
+	-- 西の踊り場（x=-7.5より西）へ着く。fromTop は下の床の上面。
+	local function buildStairs(name, fromTop, toTop, supports)
+		local rise = (toTop - fromTop) / 12
+		for i = 1, 12 do
+			local top = fromTop + rise * i
+			local x = 11.5 - (i - 1) * 1.85
+			makePart(name, Vector3.new(2, 0.5, 4.2),
+				base.center + Vector3.new(x, top - 0.25, -20.5),
+				stairColor, model)
+			if supports and (i == 2 or i == 6 or i == 10) then
+				-- 南側の支柱（1階の文字の台座 z>=-19.25 と重ならない）
+				makePart("StairSupport", Vector3.new(0.6, top, 0.6),
+					base.center + Vector3.new(x, top / 2, -22.2),
+					wood, model)
+			end
+		end
+		-- 南側の斜め手すりと支柱
+		local firstTop = fromTop + rise
+		local lastTop = fromTop + rise * 12
+		local runLength = 11 * 1.85
+		local railLength = math.sqrt(runLength ^ 2
+			+ (lastTop - firstTop) ^ 2) + 2
+		local handrail = makePart("StairRail",
+			Vector3.new(railLength, 0.3, 0.3),
+			base.center + Vector3.new(1.325,
+				(firstTop + lastTop) / 2 + 1.5, -22.7), wood, model)
+		handrail.CFrame = CFrame.new(base.center + Vector3.new(1.325,
+			(firstTop + lastTop) / 2 + 1.5, -22.7))
+			* CFrame.Angles(0, 0,
+				-math.atan((lastTop - firstTop) / runLength))
+		for _, i in ipairs({ 1, 4, 7, 10, 12 }) do
+			local top = fromTop + rise * i
+			makePart("StairRailPost", Vector3.new(0.3, 1.5, 0.3),
+				base.center + Vector3.new(11.5 - (i - 1) * 1.85,
+					top + 0.75, -22.7), wood, model)
+		end
+	end
+	-- 柱（x, z の位置に、y1 から y2 まで）
+	local function pillar(name, x, z, y1, y2)
+		makePart(name, Vector3.new(0.9, y2 - y1, 0.9),
+			base.center + Vector3.new(x, (y1 + y2) / 2, z), wood, model)
+	end
+	-- 二階／三階の床一式。yTop はその階の床の上面、
+	-- belowTop は下の階の床の上面（柱の下端）。
+	local function buildFloor(level, yTop, belowTop)
+		local name = level == 2 and "Second" or "Third"
+		-- 本体の床（文字の台座4列×3行が乗る。西は石板の壁まで）
+		slab(name .. "FloorSlab", wallX, 12.5, -6.5, 13.5, yTop)
+		-- 東のバルコニー（上の階段の入口）と西の踊り場（階段の出口）
+		slab(name .. "EastBalcony", 8.5, 12.5, -22.5, -6.5, yTop)
+		slab(name .. "WestLanding", -16, -7.5, -22.5, -6.5, yTop)
+		-- 柱（文字の台座・組み合わせ台・記念碑と重ならない位置）
+		for _, pos in ipairs({
+			{ wallX + 2.2, -5.5 }, { wallX + 2.2, 12.5 },
+			{ 12, -5.5 }, { 12, 12.5 },
+			{ 12.2, -22.2 }, { -15.5, -22.2 },
 		}) do
-			makePart("SecondFloorPillar", Vector3.new(1, 7.8, 1),
-				base.center + offset, Color3.fromRGB(150, 110, 80), model)
+			pillar(name .. "FloorPillar", pos[1], pos[2],
+				belowTop, yTop - 1)
 		end
-		-- 階段（東側から二階へ上がれる）
-		for i = 0, 9 do
-			makePart("Stair", Vector3.new(1.5, 0.5, 4),
-				base.center + Vector3.new(0.6 + i * 1.25, 8.6 - i * 0.9, -7),
-				Color3.fromRGB(160, 120, 85), model)
-		end
+		-- 手すり（西の踊り場と東のバルコニーへの出入り口は開ける）
+		rail(-7.5, -6.6, 8.5, -6.6, yTop) -- 本体の南
+		rail(12.6, -22.5, 12.6, 13.5, yTop) -- 東（バルコニー含む）
+		rail(wallX, 13.6, 12.5, 13.6, yTop) -- 北
+		rail(8.5, -22.6, 12.5, -22.6, yTop) -- バルコニーの南
+		rail(-16, -22.6, -7.5, -22.6, yTop) -- 踊り場の南
+		rail(-16.1, -22.5, -16.1, -6.5, yTop) -- 踊り場の西
+	end
+
+	if state and state.secondFloor then
+		buildFloor(2, 9.5, 0)
+		buildStairs("Stair", 0.17, 9.5, true)
 		if state.thirdFloor then
-			-- 三階の床（二階の屋根の位置）と柱・屋根
-			makePart("ThirdFloorSlab", Vector3.new(17, 1, 21),
-				base.center + Vector3.new(-8.5, 17.8, 0), color, model)
-			for _, offset in ipairs({
-				Vector3.new(-16, 22.2, -9.8), Vector3.new(-16, 22.2, 9.8),
-				Vector3.new(-1, 22.2, -9.8), Vector3.new(-1, 22.2, 9.8),
-			}) do
-				makePart("ThirdFloorPillar", Vector3.new(1, 7.8, 1),
-					base.center + offset,
-					Color3.fromRGB(150, 110, 80), model)
-			end
-			-- 三階への階段（二階の北側を西へ上がる）
-			for i = 0, 9 do
-				makePart("ThirdStair", Vector3.new(1.5, 0.5, 4),
-					base.center + Vector3.new(
-						-1.5 - i * 1.25, 10.2 + i * 0.85, 7),
-					Color3.fromRGB(160, 120, 85), model)
-			end
+			buildFloor(3, 18.3, 9.5)
+			buildStairs("ThirdStair", 9.5, 18.3, false)
 			roofY = 26.6
 		end
-		makePart("Roof", Vector3.new(18.5, 1, 22.5),
-			base.center + Vector3.new(-8.5, roofY, 0), roofColor, model)
+		-- 屋根と、その柱（最上階の床から）
+		local topFloorY = state.thirdFloor and 18.3 or 9.5
+		for _, pos in ipairs({
+			{ wallX + 2.2, -5.5 }, { wallX + 2.2, 12.5 },
+			{ 12, -5.5 }, { 12, 12.5 },
+		}) do
+			pillar("RoofPillar", pos[1], pos[2], topFloorY, roofY - 0.5)
+		end
+		makePart("Roof", Vector3.new(13.5 - (wallX - 0.5), 1, 22),
+			base.center + Vector3.new((wallX - 0.5 + 13.5) / 2, roofY, 3.5),
+			roofColor, model)
 	end
 	-- 旗（屋根の上。二階がなければ石板の壁の上）
 	local flagBase = (state and state.secondFloor)
-		and Vector3.new(-8.5, roofY + 0.5, 0)
+		and Vector3.new(-2, roofY + 0.5, 3.5)
 		or Vector3.new(wallX, 17.8, 0)
 	makePart("FlagPole", Vector3.new(0.35, 6.5, 0.35),
 		base.center + flagBase + Vector3.new(0, 3.25, 0),
@@ -5068,6 +5838,7 @@ local GUARD_SPECS = {
 	dragon = { size = 9.5, color = Color3.fromRGB(60, 170, 110) },
 	lion = { size = 8, color = Color3.fromRGB(240, 190, 90) },
 	eagle = { size = 8.5, color = Color3.fromRGB(120, 85, 55) },
+	panda = { size = 7.5, color = Color3.fromRGB(245, 245, 245) },
 }
 
 local function guardPart(model, home, className, shape, size, offset, color, angles)
@@ -5245,6 +6016,41 @@ local function makeGuard(kind, position)
 				Vector3.new(0, (-0.5 + i) * u, (3.6 + i * 0.4) * u),
 				i % 2 == 0 and Color3.fromRGB(40, 35, 35) or spec.color)
 		end
+	elseif kind == "lion" then
+		for i = 1, 10 do -- たてがみ
+			local angle = (i / 10) * math.pi * 2
+			guardPart(model, position, "Part", Enum.PartType.Ball,
+				Vector3.new(2.2 * u, 2.2 * u, 1.6 * u),
+				Vector3.new(math.cos(angle) * 3.4 * u,
+					0.4 * u + math.sin(angle) * 3.4 * u, -2.2 * u),
+				Color3.fromRGB(190, 110, 40))
+		end
+		guardPart(model, position, "Part", Enum.PartType.Ball, -- 鼻先
+			Vector3.new(3 * u, 2 * u, 1.6 * u),
+			Vector3.new(0, -1.2 * u, -3.6 * u),
+			Color3.fromRGB(255, 240, 215))
+		for i = 1, 3 do -- 先に房のあるしっぽ
+			guardPart(model, position, "Part", Enum.PartType.Ball,
+				Vector3.new(1 * u, 1 * u, 1 * u),
+				Vector3.new(0, (-0.8 + i) * u, (3.6 + i * 0.4) * u),
+				i == 3 and Color3.fromRGB(190, 110, 40) or spec.color)
+		end
+	elseif kind == "panda" then
+		for _, side in ipairs({ -1, 1 }) do -- 黒い丸耳と目のまわり
+			guardPart(model, position, "Part", Enum.PartType.Ball,
+				Vector3.new(1.9 * u, 1.9 * u, 0.9 * u),
+				Vector3.new(side * 2.3 * u, 3.4 * u, 0),
+				Color3.fromRGB(35, 35, 40))
+			guardPart(model, position, "Part", Enum.PartType.Ball,
+				Vector3.new(1.7 * u, 2.1 * u, 0.6 * u),
+				Vector3.new(side * 1.4 * u, 1 * u, -3.15 * u),
+				Color3.fromRGB(35, 35, 40),
+				CFrame.Angles(0, 0, math.rad(side * 18)))
+		end
+		guardPart(model, position, "Part", Enum.PartType.Ball, -- 鼻
+			Vector3.new(1 * u, 0.7 * u, 0.6 * u),
+			Vector3.new(0, -0.7 * u, -3.5 * u),
+			Color3.fromRGB(35, 35, 40))
 	elseif kind == "dragon" then
 		guardPart(model, position, "Part", nil, -- 鼻先
 			Vector3.new(3.4 * u, 2.2 * u, 2.6 * u),
@@ -5499,7 +6305,8 @@ for zoneIndex, zone in ipairs(ZONES) do
 		guardHome = Vector3.new(zone.x + 15, 4, zone.z or 0),
 		guardKind = zone.guardKind,
 		guardSpeed = zone.guardSpeed,
-		tier = (zoneIndex == 9 and 4) or (zoneIndex == 10 and 6) or zoneIndex,
+		tier = (zoneIndex == 9 and 4) or (zoneIndex == 10 and 6)
+			or (zoneIndex == 11 and 5) or zoneIndex,
 		income = zone.income, color = zone.color,
 		kanji = candidates, nestPadSize = 15, noEgg = true, noRespawn = true,
 	})
@@ -5861,7 +6668,9 @@ end
 -- x座標からエリア番号（1=ひらがな〜8=最果て）。門が境目。
 -- 安全地帯（門1より西）はひらがなエリア扱い。
 local function zoneIndexAtX(x, z)
-	if z and z < -275 then
+	if z and z > 110 then
+		return 11 -- 北のカタカナエリア
+	elseif z and z < -275 then
 		return 10 -- アルファベット奥
 	elseif z and z < -110 then
 		return 9 -- 南のアルファベットエリア
@@ -5872,6 +6681,30 @@ local function zoneIndexAtX(x, z)
 		end
 	end
 	return #GATES + 1
+end
+
+-- ヒントは今の門（次の合言葉）に対してだけ有効（2026-12-28 達也
+-- 「一度買うとずっと有効なのはサービスしすぎ。エリア超えたら
+-- ヒントはまたゼロから」）。門を開けたらレベルはゼロに戻り、
+-- 次の門用に買い直す。図鑑のヒント表示（素材の数・素材1つ・
+-- 読みの頭）も同じレベルで出るので、門を越えると一緒に消える。
+-- 石碑の無料ヒント（言い換え1つ）は今まで通り常に出る。
+-- hintGate は「いまのヒントがどの門の分か」。門の開き方が
+-- どの経路でも、ずれたらゼロに戻す保険として使う。
+function V12.syncHint(player)
+	local state = playerState[player]
+	if not state then
+		return 0
+	end
+	local gate = nextGate(player)
+	local gateIndex = gate and gate.index or 0
+	if state.hintGate == nil then
+		state.hintGate = gateIndex -- 旧セーブ等は今の門の分として引き継ぐ
+	elseif state.hintGate ~= gateIndex then
+		state.hint = 0
+		state.hintGate = gateIndex
+	end
+	return state.hint or 0
 end
 
 -- 石碑に出す無料ヒント（次の門の合言葉の言い換え1つだけ）。
@@ -6054,6 +6887,21 @@ local function pickEggChar(player, candidates, glow, nestDef, bonusGlow)
 			return pool[math.random(#pool)]
 		end
 	end
+	-- 夜（bonusGlowに夜分が入っている）: 合言葉の素材が
+	-- この巣にいれば約50%でそれが出る（2026-12-28 SALメモ）。
+	if not glow and bonusGlow and bonusGlow >= V12.NIGHT_GLOW
+		and math.random() < 0.5 then
+		local pool = {}
+		for _, candidate in ipairs(candidates) do
+			if gateNeeded[candidate[1]] then
+				table.insert(pool, candidate)
+			end
+		end
+		if #pool > 0 then
+			if state then state.pity = 0 end
+			return pool[math.random(#pool)]
+		end
+	end
 	local totalWeight, weights = 0, {}
 	-- 光り＋夜ボーナス＋花火の幸運を合わせた抽選の良さ
 	local effGlow = math.clamp((glow or 0) + (bonusGlow or 0)
@@ -6113,17 +6961,19 @@ local function applyLighting()
 		goal = { ClockTime = 17.6, Brightness = 2.6,
 			Ambient = Color3.fromRGB(255, 190, 110),
 			OutdoorAmbient = Color3.fromRGB(255, 200, 120),
-			FogColor = Color3.fromRGB(255, 205, 130) }
+			FogColor = Color3.fromRGB(255, 205, 130), FogEnd = 900 }
 	elseif isNight then
-		goal = { ClockTime = 0.2, Brightness = 0.7,
-			Ambient = Color3.fromRGB(45, 55, 95),
-			OutdoorAmbient = Color3.fromRGB(40, 50, 90),
-			FogColor = Color3.fromRGB(25, 32, 60) }
+		-- 旧よりかなり暗い（Brightness 0.7→0.25、霧も濃く）。
+		-- ヘッドライトの明かりが少しだけ頼りになる程度。
+		goal = { ClockTime = 0, Brightness = 0.25,
+			Ambient = Color3.fromRGB(18, 22, 45),
+			OutdoorAmbient = Color3.fromRGB(15, 20, 42),
+			FogColor = Color3.fromRGB(10, 14, 32), FogEnd = 420 }
 	else
 		goal = { ClockTime = 13.5, Brightness = 2,
 			Ambient = Color3.fromRGB(160, 160, 160),
 			OutdoorAmbient = Color3.fromRGB(170, 170, 170),
-			FogColor = Color3.fromRGB(200, 220, 240) }
+			FogColor = Color3.fromRGB(200, 220, 240), FogEnd = 900 }
 	end
 	TweenService:Create(Lighting,
 		TweenInfo.new(3, Enum.EasingStyle.Sine), goal):Play()
@@ -6154,7 +7004,7 @@ local function removeGoldenEgg()
 	end
 end
 
--- 昼270秒 → 夜30秒。夜明けに卵が全部復活する
+-- 昼150秒 → 夜150秒。夜明けに卵が全部復活する
 task.spawn(function()
 	while true do
 		task.wait(DAY_LENGTH)
@@ -6165,14 +7015,87 @@ task.spawn(function()
 		task.wait(NIGHT_LENGTH)
 		isNight = false
 		applyLighting()
+		-- 夜明け: 全部の守り手の追跡は終わり。巣の守り手だけが
+		-- 従来通り追い続け、他は自分の場所へ帰る。
+		for _, guard in ipairs(guards) do
+			local target = guard.target
+			if target and carrying[target]
+				and not V12.isEggGuard(carrying[target], guard)
+				and not guard.extra then
+				guard.target = nil
+				guard.mode = "idle"
+			end
+			for i = #guard.queue, 1, -1 do
+				local queuedPlayer = guard.queue[i]
+				if carrying[queuedPlayer]
+					and not V12.isEggGuard(
+						carrying[queuedPlayer], guard) then
+					table.remove(guard.queue, i)
+				end
+			end
+		end
 		for _, nest in ipairs(nests) do
 			if not nest.eggPart and not nest.def.noRespawn
 				and not nest.def.golden then
 				spawnNestEgg(nest)
 			end
 		end
+		V12.relocatePits() -- 夜明けごとに落とし穴の場所が変わる
 		announceAll("🌅")
 		V12.playSoundAll("dawn")
+	end
+end)
+
+-- ヘッドライトの向きと点灯: 夜（黄金の空でないとき）だけつき、
+-- 進む方向（止まっているときは体の向き）へ少し下向きに照らす。
+task.spawn(function()
+	while true do
+		task.wait()
+		local on = isNight and not isGolden
+		for player, entry in pairs(V12.headlights) do
+			local character = player.Character
+			local root = character
+				and character:FindFirstChild("HumanoidRootPart")
+			local head = character
+				and (character:FindFirstChild("Head") or root)
+			if not player.Parent or not entry.part.Parent then
+				if entry.part then entry.part:Destroy() end
+				if entry.lamp then entry.lamp:Destroy() end
+				V12.headlights[player] = nil
+			elseif root and head then
+				entry.light.Enabled = on
+				entry.lamp.Material = on and Enum.Material.Neon
+					or Enum.Material.SmoothPlastic
+				entry.lamp.Color = on
+					and Color3.fromRGB(255, 240, 190)
+					or Color3.fromRGB(45, 45, 55)
+				local vel = root.AssemblyLinearVelocity
+				local flat = Vector3.new(vel.X, 0, vel.Z)
+				local want
+				if flat.Magnitude > 2 then
+					want = flat.Unit -- 進む方向
+				else
+					local look = root.CFrame.LookVector
+					look = Vector3.new(look.X, 0, look.Z)
+					want = look.Magnitude > 0.1 and look.Unit
+						or entry.dir or Vector3.new(0, 0, -1)
+				end
+				-- 向きはなめらかに追従（急に振り回さない）
+				local dir = entry.dir
+				if dir and dir:Dot(want) > -0.9 then
+					dir = (dir + (want - dir) * 0.35).Unit
+				else
+					dir = want
+				end
+				entry.dir = dir
+				local origin = head.Position
+					+ Vector3.new(0, 0.42, 0) + dir * 0.8
+				entry.part.CFrame = CFrame.lookAt(origin,
+					origin + dir * 10 + Vector3.new(0, -1.6, 0))
+			else
+				entry.light.Enabled = false
+			end
+		end
 	end
 end)
 
@@ -6195,9 +7118,9 @@ local function startGoldenSky(eggRate)
 				guardRef = ZONES[1].guard,
 				guardKind = ZONES[1].guardKind,
 				guardSpeed = ZONES[1].guardSpeed,
-				income = ZONES[#ZONES].income,
+				income = ZONES[8].income, -- 最果て
 				color = Color3.fromRGB(255, 205, 60),
-				kanji = ZONES[#ZONES].candidates,
+				kanji = ZONES[8].candidates,
 				nestPad = false, golden = true, noRespawn = true,
 				noEgg = true,
 			})
@@ -6223,7 +7146,14 @@ task.spawn(function()
 end)
 
 function stealEgg(nest, player)
-	if carrying[player] or not nest.eggPart then
+	if not nest.eggPart then
+		return
+	end
+	local state = playerState[player]
+	local cap = V12.carryCap(state)
+	if V12.carryCount(player) >= cap then
+		announce(player, "🎒 カバンがいっぱい！卵を" .. cap
+			.. "個運んでるよ。安全地帯へ持ち帰ろう")
 		return
 	end
 	local character = player.Character
@@ -6238,33 +7168,60 @@ function stealEgg(nest, player)
 		nest.beam:Destroy()
 		nest.beam = nil
 	end
-	carrying[player] = { source = nest.source, nest = nest,
+	local entry = { source = nest.source, nest = nest,
 		guard = nest.guardRef,
 		-- 夜に盗んだ卵はレアが出やすい（代わりにコウモリが出る）
 		kanji = pickEggChar(player, nest.def.kanji, nil, nest.def,
 			isNight and V12.NIGHT_GLOW or 0),
 		eggPart = egg, nightStolen = isNight,
 		glowGauge = 0, glowStage = 0, glowWallAt = 0 }
+	local carried = carrying[player]
+	if carried then
+		carried.eggs = carried.eggs or { carried }
+		table.insert(carried.eggs, entry)
+		-- 2個目以降も光りの段階を主卵に合わせる（見た目もそろえる）
+		entry.glowGauge = carried.glowGauge or 0
+		entry.glowStage = carried.glowStage or 0
+	else
+		entry.eggs = { entry }
+		carrying[player] = entry
+		carried = entry
+	end
+	local eggIndex = #carried.eggs
 
-	-- 卵を頭の上にくっつける
+	-- 卵を頭の上にくっつける（複数ならピラミッド状に積む）
 	egg.Anchored = false
 	egg.Massless = true
 	local weld = Instance.new("WeldConstraint")
 	weld.Part0 = root
 	weld.Part1 = egg
 	weld.Parent = egg
-	egg.CFrame = root.CFrame * CFrame.new(0, 4.5, 0)
+	local offsets = {
+		{ 0, 4.5, 0 }, { -1.7, 4.3, 0.7 }, { 1.7, 4.3, 0.7 },
+		{ -1.1, 6.0, -0.5 }, { 1.1, 6.0, -0.5 },
+	}
+	local offset = offsets[math.min(eggIndex, #offsets)]
+	egg.CFrame = root.CFrame
+		* CFrame.new(offset[1], offset[2], offset[3])
+	if (entry.glowStage or 0) > 0 then
+		V12.applyGlowVisual(egg, entry.glowStage,
+			nest.def and nest.def.golden)
+	end
 	local prompt = egg:FindFirstChildOfClass("ProximityPrompt")
 	if prompt then prompt.Enabled = false end
 
 	-- 守り手が追いかけてくる！（他を追っていたら順番待ち）
-	local guard = nest.guardRef
-	if guard then
+	-- 夜はそのエリアだけでなく全部の守り手が追いかけてくる
+	-- （2026-12-28 達也「夜は、盗んだら全部の敵が追いかけて
+	-- くるくらいでいいな」）。遠くの守り手は到着まで時間が
+	-- かかる。安全地帯に入る・捕まる・夜明けで止まる。
+	local function sendGuard(guard)
 		if not guard.target then
 			guard.target = player
 			guard.anger = 0
 			guard.mode = "chase"
-			guard.chargeAt = os.clock() + math.random(guard.chargeMin, guard.chargeMax)
+			guard.chargeAt = os.clock()
+				+ math.random(guard.chargeMin, guard.chargeMax)
 			guard.lastSeen = root.Position
 		elseif guard.target ~= player then
 			local queued = false
@@ -6278,7 +7235,25 @@ function stealEgg(nest, player)
 			end
 		end
 	end
-	announce(player, "🥚 盗んだ！安全地帯まで逃げよう！")
+	if isNight then
+		for _, guard in ipairs(guards) do
+			if not guard.extra then
+				sendGuard(guard)
+			end
+		end
+	elseif nest.guardRef then
+		sendGuard(nest.guardRef)
+	end
+	if eggIndex > 1 then
+		announce(player, "🥚 " .. eggIndex .. "個目！カバン "
+			.. eggIndex .. "/" .. cap
+			.. "（重くて少し遅い。捕まれば全部落とすよ）")
+	else
+		announce(player, isNight
+			and "🌙 盗んだ！全部の守り手が追いかけてくる！安全地帯まで逃げよう！"
+			or "🥚 盗んだ！安全地帯まで逃げよう！")
+	end
+	applySpeed(player) -- 卵の重さで少し遅くなる
 	V12.playSound(player, "steal")
 	-- 卵は夜明けまで復活しない
 end
@@ -6289,9 +7264,13 @@ local function endCarry(player, success)
 		return
 	end
 	carrying[player] = nil
-	if carried.eggPart then
-		carried.eggPart:Destroy()
+	local eggs = carried.eggs or { carried }
+	for _, egg in ipairs(eggs) do
+		if egg.eggPart then
+			egg.eggPart:Destroy()
+		end
 	end
+	applySpeed(player) -- 重さがなくなって速さが戻る
 	for _, guard in ipairs(guards) do
 		if guard.target == player then
 			guard.target = nil
@@ -6304,23 +7283,25 @@ local function endCarry(player, success)
 		end
 	end
 	if success then
-		local gauge = carried.glowGauge or 0
-		local kanji = carried.kanji
+		-- 運んでいた卵全部が孵化する（かばんで複数運んだ分も）
+		for _, eggEntry in ipairs(eggs) do
+		local gauge = eggEntry.glowGauge or 0
+		local kanji = eggEntry.kanji
 		-- 光った卵は孵化前に上振れ再抽選。ほしい文字・合言葉素材が
 		-- 出たらそちらに替わる。元の方がほしい文字なら替えない
 		-- （光って損をすることはない）。夜に盗んだ卵と、花火の幸運が
 		-- 効いている間も、同じように上振れのチャンスがある。
-		local bonusGlow = (carried.nightStolen and V12.NIGHT_GLOW or 0)
+		local bonusGlow = (eggEntry.nightStolen and V12.NIGHT_GLOW or 0)
 			+ V12.luckGlow(player)
 		if (gauge >= V12.GLOW_STAGES[1] or bonusGlow > 0)
-			and carried.nest and carried.nest.def
-			and carried.nest.def.kanji
+			and eggEntry.nest and eggEntry.nest.def
+			and eggEntry.nest.def.kanji
 			and math.random() < math.min(0.65,
 				gauge * 0.7 + bonusGlow * 0.7) then
 			local needed, gateNeeded = neededChars(player)
 			local again = pickEggChar(player,
-				carried.nest.def.kanji, gauge, nil,
-				carried.nightStolen and V12.NIGHT_GLOW or 0)
+				eggEntry.nest.def.kanji, gauge, nil,
+				eggEntry.nightStolen and V12.NIGHT_GLOW or 0)
 			local againGood = gateNeeded[again[1]]
 				or needed[again[1]]
 			local origGood = gateNeeded[kanji[1]]
@@ -6329,8 +7310,9 @@ local function endCarry(player, success)
 				kanji = again
 			end
 		end
-		placeKanji(player, carried.source, kanji, gauge,
-			carried.nightStolen and V12.NIGHT_GLOW or 0)
+		placeKanji(player, eggEntry.source, kanji, gauge,
+			eggEntry.nightStolen and V12.NIGHT_GLOW or 0)
+		end
 	end
 end
 
@@ -6565,7 +7547,8 @@ end
 -- 守り手の動き
 -- 技量要素: 慣性と旋回限界（切り返しが効く）、障害物で回り込む、
 -- 川で大きく遅くなる、予備動作つき突進（避ければ空振り・壁で気絶）、
--- 草むらで見失う、夜は眠くて遅い。
+-- 草むらで見失う。夜は逆に強くなる（速い・怒りやすい・
+-- 捕獲範囲が広い・草むらでも見失いにくい）。
 task.spawn(function()
 	while true do
 		local deltaTime = task.wait(0.05)
@@ -6580,7 +7563,10 @@ task.spawn(function()
 				while #guard.queue > 0 do
 					local nextPlayer = table.remove(guard.queue, 1)
 					if carrying[nextPlayer]
-						and carrying[nextPlayer].guard == guard then
+						and (V12.isEggGuard(
+								carrying[nextPlayer], guard)
+							or (isNight
+								and carrying[nextPlayer].nightStolen)) then
 						guard.target = nextPlayer
 						guard.anger = 0
 						guard.mode = "chase"
@@ -6604,7 +7590,7 @@ task.spawn(function()
 					chasing = true
 					speed = guard.speed
 					if isNight then
-						speed = speed * 0.72 -- 夜は眠い
+						speed = speed * V12.NIGHT_GUARD_SPEED -- 夜は強い
 					end
 					targetPosition = root.Position + Vector3.new(0, 1, 0)
 					local nestDef = carrying[guard.target].nest
@@ -6619,7 +7605,9 @@ task.spawn(function()
 					if inShelter then
 						targetPosition = shelter.wait
 					elseif inGrass(root.Position)
-						and (body.Position - root.Position).Magnitude > guard.grassLoseDist then
+						and (body.Position - root.Position).Magnitude
+							> guard.grassLoseDist
+								* (isNight and V12.NIGHT_GRASS_MULT or 1) then
 						-- 草むらで見失った。最後に見た場所を探す
 						hidden = true
 						targetPosition = guard.lastSeen or root.Position
@@ -6725,7 +7713,10 @@ task.spawn(function()
 							and (vel.X * toGuardX + vel.Z * toGuardZ)
 								/ flatSpeed or 0
 						local reverseRun = (root.Position.Z < -110)
-							and vel.Z < -4 or vel.X > 4
+							and vel.Z < -4
+							or (root.Position.Z > 110) and vel.Z > 4
+							or (math.abs(root.Position.Z) <= 110)
+								and vel.X > 4
 						if flatDist <= 50 and (reverseRun
 							or towardGuard > 0.55) then
 							-- 逆向き／守り手の方へ走る
@@ -6746,6 +7737,7 @@ task.spawn(function()
 							teaseRate = teaseRate
 								* (1 + math.clamp(
 									(25 - flatDist) / 25, 0, 1))
+								* (isNight and V12.NIGHT_TEASE_MULT or 1) -- 夜は怒りやすい
 						end
 					end
 					local calmFlee = westward >= 0.5 and flatSpeed >= 6
@@ -6826,7 +7818,8 @@ task.spawn(function()
 								BASE_WALKSPEED
 									+ trainingLevelOf(state.training)
 										* SPEED_PER_LEVEL
-									+ state.shoe * 2)
+									+ state.shoe * 2
+									+ (state.legLevel or 0))
 							local accDef = state.equippedAccessory
 								and V12.ACCESSORIES[state.equippedAccessory]
 							if accDef then
@@ -6852,6 +7845,7 @@ task.spawn(function()
 						local carried = carrying[guard.target]
 						if carried and not sleeping
 							and not guard.extra
+							and guard == carried.guard
 							and guard.mode ~= "stun" then
 							if hidden and not carried.wasHidden then
 								V12.addGlow(guard.target,
@@ -6909,6 +7903,7 @@ task.spawn(function()
 				local inFront = toPlayer.Magnitude < 0.1
 					or guard.heading:Dot(toPlayer.Unit) > 0.2
 				local effectiveCatch = guard.catchRadius
+					+ (isNight and V12.NIGHT_CATCH_BONUS or 0)
 					+ (reachActive and inFront and V12.REACH_BONUS or 0)
 				if chasing and not inShelter and not hidden
 					and not sleeping
@@ -6949,7 +7944,48 @@ task.spawn(function()
 				end
 			end
 
+			-- ガラクタを持っている人が近くにいると、そちらへ寄る
+			if not sleeping and guard.mode ~= "stun"
+				and guard.mode ~= "rising" then
+				local bestRoot, bestDist
+				for _, other in ipairs(Players:GetPlayers()) do
+					local otherState = playerState[other]
+					local bag = otherState and otherState.bagItems
+					if other ~= guard.target and bag
+						and ((bag.can or 0) + (bag.gum or 0)
+							+ (bag.squeeze or 0)) > 0 then
+						local char = other.Character
+						local root = char and char:FindFirstChild(
+							"HumanoidRootPart")
+						if root and root.Position.X > SAFE_X then
+							local dist = (body.Position
+								- root.Position).Magnitude
+							if dist < 100
+								and (not bestDist or dist < bestDist) then
+								bestRoot, bestDist = root, dist
+							end
+						end
+					end
+				end
+				if bestRoot then
+					targetPosition = bestRoot.Position
+						+ Vector3.new(0, 1, 0)
+					chasing = true
+					speed = guard.speed
+						* (isNight and V12.NIGHT_GUARD_SPEED or 1)
+					if guard.mode == "idle" then
+						guard.mode = "chase"
+					end
+				end
+			end
+
 			if not chasing then
+				-- 自分の場所から遠いときは速く帰る（夜に全員で
+				-- 追いかけたあと、昼の守りが空にならないように）
+				local homeDist = (body.Position - guard.home).Magnitude
+				if homeDist > 60 then
+					speed = guard.speed * 1.6
+				end
 				guard.chaseTime = 0
 				guard.chaseTarget = nil
 				guard.enduranceRamp = 0
@@ -7042,7 +8078,13 @@ task.spawn(function()
 
 			-- 移動（慣性＋旋回限界）
 			local desiredVelocity = Vector3.zero
-			if sleeping then
+			if now < (guard.hopUntil or 0) and guard.hopDir
+				and not sleeping and guard.mode ~= "stun"
+				and guard.mode ~= "windup" and guard.mode ~= "rising"
+				and guard.mode ~= "charge" then
+				-- 引っかかって跳んでいる最中: 横へまっすぐ抜ける
+				desiredVelocity = guard.hopDir * speed * 1.15
+			elseif sleeping then
 				desiredVelocity = Vector3.zero -- 🎵 笛で眠っている
 			elseif guard.mode == "stun" then
 				desiredVelocity = Vector3.zero
@@ -7052,7 +8094,7 @@ task.spawn(function()
 				desiredVelocity = Vector3.zero -- せり上がり中
 			elseif guard.mode == "charge" and guard.chargeDir then
 				local chargeSpeed = guard.speed * guard.chargeMult
-					* (isNight and 0.8 or 1) * angerFactor
+					* (isNight and V12.NIGHT_CHARGE_SPEED or 1) * angerFactor
 				local ahead = body.Position + guard.chargeDir * 8
 				if groundHeight(ahead.X, ahead.Z)
 					- groundHeight(body.Position.X, body.Position.Z) > 1 then
@@ -7120,9 +8162,19 @@ task.spawn(function()
 			if terrainY > targetY then
 				targetY = terrainY
 			end
+			-- 跳びの高さは平滑化の外で足す（足しっぱなしだと
+			-- どんどん浮き上がってしまうため、前回分を引いてから計算）
+			local baseY = body.Position.Y - (guard.hopOffset or 0)
+			local hopOffset = 0
+			if now < (guard.hopUntil or 0) then
+				local phase = 1 - (guard.hopUntil - now) / 0.45
+				hopOffset = math.sin(math.clamp(phase, 0, 1)
+					* math.pi) * 2.4
+			end
+			guard.hopOffset = hopOffset
 			newPosition = Vector3.new(newPosition.X,
-				body.Position.Y + (targetY - body.Position.Y)
-					* math.min(1, deltaTime * 2.5),
+				baseY + (targetY - baseY)
+					* math.min(1, deltaTime * 2.5) + hopOffset,
 				newPosition.Z)
 			local hitObstacle, hitNormal
 			newPosition, hitObstacle, hitNormal =
@@ -7134,47 +8186,50 @@ task.spawn(function()
 					guard.vel = guard.vel - hitNormal * into
 				end
 			end
-			-- スタック検知: 動こうとしているのに進んでいなければ脱出する
+			-- スタック検知: 木や障害物に引っかかって進めなくなったら、
+			-- ランダムで左右どちらかへ跳んで抜ける（2026-12-28 達也
+			-- 「守りてが木にひっかかりすぎw 引っかかったらランダムで
+			-- 左右に飛ぶくらいでいいかなw」）。追跡・捜索・帰還の
+			-- どれでも効く。跳んでいる間も障害物の押し戻しは効くので、
+			-- 狭い隙間の壁を跳び越えてしまうことはない。
 			if guard.mode ~= "stun" and guard.mode ~= "windup"
-				and guard.mode ~= "charge" then
+				and guard.mode ~= "charge" and guard.mode ~= "rising"
+				and not sleeping then
 				local moved = guard.lastPos
 					and (newPosition - guard.lastPos).Magnitude or 0
 				local wantMove = (moveTarget - body.Position).Magnitude > 4
-				if wantMove and moved < speed * deltaTime * 0.25 then
+				if wantMove and moved < speed * deltaTime * 0.4 then
 					guard.stuckTime = guard.stuckTime + deltaTime
+				elseif wantMove and hitObstacle and not guard.navBlocked then
+					-- 進んではいるが障害物に擦り続けている（木の横で
+					-- 滑っているだけ）場合も、少し遅れて引っかかり扱い。
+					-- 壁沿いに回り込んでいる最中（navBlocked）は除く。
+					guard.stuckTime = guard.stuckTime + deltaTime * 0.7
 				else
 					guard.stuckTime = 0
 				end
-				if guard.stuckTime > 0.6 and not guard.detourTarget then
+				if guard.stuckTime > 0.4
+					and now >= (guard.hopCooldownUntil or 0) then
 					guard.stuckTime = 0
-					-- 目標方向の横へずれる。壁があれば隙間／端に近い側、
-					-- なければ障害物の少ない側を選ぶ
+					guard.hopCooldownUntil = now + 1.1
 					local toTarget = moveTarget - body.Position
 					toTarget = Vector3.new(toTarget.X, 0, toTarget.Z)
 					local baseDir = toTarget.Magnitude > 0.1
 						and toTarget.Unit or guard.heading
 					local side = Vector3.new(-baseDir.Z, 0, baseDir.X)
-					local bestSide, bestScore = side, -math.huge
-					for _, sign in ipairs({ 1, -1 }) do
-						local candidate = body.Position
-							+ side * sign * 16 + baseDir * 5
-						local score = -(candidate - targetPosition).Magnitude
-						for _, obstacle in ipairs(obstacles) do
-							local dx = candidate.X - obstacle.x
-							local dz = candidate.Z - obstacle.z
-							if dx * dx + dz * dz < 100 then
-								score = score - 20
-							end
-						end
-						if score > bestScore then
-							bestScore = score
-							bestSide = side * sign
-						end
-					end
+					local sign = math.random() < 0.5 and 1 or -1
+					guard.hopDir = (side * sign + baseDir * 0.35).Unit
+					guard.hopUntil = now + 0.45
+					guard.vel = guard.hopDir * speed * 1.1
+					guard.heading = guard.hopDir
+					-- 跳んだ先からそのまま回り込めるよう中継点も置く
+					-- （壁の回り込み中はそちらが優先される）
 					guard.detourTarget = body.Position
-						+ bestSide * 16 + baseDir * 5
+						+ side * sign * 16 + baseDir * 5
 					guard.detourUntil = now + 1.6
-					guard.vel = bestSide * speed * 0.6
+					dustBurst(Vector3.new(body.Position.X,
+						groundHeight(body.Position.X, body.Position.Z) + 1,
+						body.Position.Z))
 				end
 			else
 				guard.stuckTime = 0
@@ -7241,7 +8296,7 @@ task.spawn(function()
 							or (guard.anger >= 0.25 and "💢"
 								or ((guard.enduranceRamp or 0) >= 0.5
 									and "💨"
-									or (isNight and "💤" or "")))))
+									or (isNight and "👀" or "")))))
 				-- 怒るほど💢が大きくなる
 				guard.mood.TextSize = guard.anger >= 0.25
 					and math.floor(34 + guard.anger * 38) or 40
@@ -7305,13 +8360,15 @@ task.spawn(function()
 
 		-- 光る卵は少し脈打つ（段階が上がるほど強く）
 		for player, carried in pairs(carrying) do
-			if (carried.glowStage or 0) >= 1 and carried.eggPart
-				and carried.eggPart.Parent then
-				local light = carried.eggPart:FindFirstChild("GlowLight")
-				if light then
-					local base = ({ 0.9, 1.8, 3.0 })[carried.glowStage]
-					light.Brightness = base
-						* (0.85 + 0.3 * math.sin(now * 5))
+			for _, egg in ipairs(carried.eggs or { carried }) do
+				if (egg.glowStage or 0) >= 1 and egg.eggPart
+					and egg.eggPart.Parent then
+					local light = egg.eggPart:FindFirstChild("GlowLight")
+					if light then
+						local base = ({ 0.9, 1.8, 3.0 })[egg.glowStage]
+						light.Brightness = base
+							* (0.85 + 0.3 * math.sin(now * 5))
+					end
 				end
 			end
 		end
@@ -7478,7 +8535,7 @@ end
 
 -- 落とし穴とマップ外の保険。
 -- 落とし穴に落ちたら運搬中の卵を失い、安全地帯（自分の基地前）に戻される。
--- ジャンプで飛び越えれば落ちない（覚えれば回避できる）。
+-- ジャンプで飛び越えれば落ちない（手がかりの円と小石を見て回避）。
 -- 万一マップ外に出ても同じように戻す（外に落ち続けることはない）。
 do
 	local pitCooldown = {} -- [player] = 次に落ちられる時刻
@@ -7511,8 +8568,8 @@ do
 					local pos = root.Position
 					-- マップ外（壁をすり抜けた等の保険）
 					if pos.Y < -20 or pos.X < -95 or pos.X > 1255
-						or pos.Z > 125 or pos.Z < -470
-						or (pos.Z < -125
+						or pos.Z > 290 or pos.Z < -470
+						or (math.abs(pos.Z) > 125
 							and (pos.X < -35 or pos.X > 215)) then
 						if carrying[player] then
 							endCarry(player, false)
@@ -8037,6 +9094,20 @@ end
 -- できあがった英単語を並べ直しただけでは生まれない
 -- （材料が全部1文字のアルファベットで、つづりが合うときだけ）。
 function V12.spawnTinyPair(player, base, resultText, selectedChars)
+	-- カタカナ国名を作ると、漢字表記がちいさく出てくる
+	local kanji = V12.KATA_KANJI and V12.KATA_KANJI[resultText]
+	if kanji and selectedChars
+		and table.concat(selectedChars) == resultText then
+		for _, slot in ipairs(base.slots) do
+			if slot.active and not slot.pet then
+				local tiny = placeChar(base, slot, kanji,
+					resultText, 300, rollCharColor(), false, 0)
+				return "　「" .. kanji .. "」💰"
+					.. formatMoney(tiny.income) .. "/秒"
+			end
+		end
+		return nil
+	end
 	local pair = V12.PAIR_BY_EN[resultText]
 	if not pair or not selectedChars then
 		return nil
@@ -8219,10 +9290,32 @@ local function findCombo(selected)
 end
 
 local discoveryBonus -- 後で定義
+local registerKanjiLink -- 後で定義
 local function registerDiscovery(player, entry)
 	local state = playerState[player]
 	if not state or state.discovered[entry.id] then
 		return false, 0
+	end
+	-- この発見で「次の門」が開くなら、ヒントはゼロに戻す（門ごとに買い直し）。
+	-- 先の門の合言葉を先に見つけただけでは戻さない（まだ越えていない）。
+	local openedGate = nil
+	for _, candidate in ipairs(GATES) do
+		if gatePassword(player, candidate) == entry.result then
+			if not gateUnlocked(player, candidate) then
+				local isNext = true
+				for _, earlier in ipairs(GATES) do
+					if earlier.index < candidate.index
+						and not gateUnlocked(player, earlier) then
+						isNext = false
+						break
+					end
+				end
+				if isNext then
+					openedGate = candidate
+				end
+			end
+			break
+		end
 	end
 	-- 同じ結果の別カテゴリ発見（波及）で解説が消えないよう、
 	-- 一番外側の発見アナウンスに解説をまとめて出す
@@ -8241,10 +9334,11 @@ local function registerDiscovery(player, entry)
 		local baseIndex = playerBase[player]
 		if baseIndex then
 			applyBaseDecor(bases[baseIndex])
+			tryPlacePending(player)
 		end
 		task.delay(1.6, function()
 			if player.Parent then
-				announce(player, "🏠 基地が二階建てになった！階段から上がれるよ")
+				announce(player, "🏠 基地が二階建てになった！南の階段から上がれて、二階にも文字を12個置けるよ")
 			end
 		end)
 	end
@@ -8297,8 +9391,16 @@ local function registerDiscovery(player, entry)
 	if gate and not state.loading then
 		REM.openGate:FireClient(player, gate.index)
 		sendStoneHint(player) -- 石碑は次の門のヒントに切り替わる
+		local hadHint = openedGate ~= nil and (state.hint or 0) > 0
+		if openedGate then
+			-- 次の門用にヒントはゼロから買い直し
+			state.hint = 0
+			local gateAfter = nextGate(player)
+			state.hintGate = gateAfter and gateAfter.index or 0
+		end
 		task.delay(1.2, function()
-			announce(player, "⛩️ 合言葉だ！門が開いた気がする…")
+			announce(player, "⛩️ 合言葉だ！門が開いた気がする…"
+				.. (hadHint and "\n💡 ヒントは次の門用にゼロに戻ったよ" or ""))
 			V12.playSound(player, "gate")
 		end)
 	end
@@ -8330,6 +9432,19 @@ function registerDiscoveryByChar(player, char)
 	end
 	for _, entry in ipairs(entries) do
 		registerDiscovery(player, entry)
+	end
+end
+
+registerKanjiLink = function(player, resultText)
+	local kanji = V12.KATA_KANJI and V12.KATA_KANJI[resultText]
+	if not kanji then
+		return
+	end
+	for _, entry in ipairs(COMBOS) do
+		if entry.result == kanji and entry.kind == 24 then
+			registerDiscovery(player, entry)
+			return
+		end
 	end
 end
 
@@ -8387,6 +9502,7 @@ REM.getBaseState.OnServerInvoke = function(player)
 						and (utf8.len(slot.pet.char) or 0) >= 2))
 			table.insert(result.slots, {
 				index = slot.index,
+				floor = V12.floorOfSlot(slot.index),
 				char = slot.pet.char or "🥚",
 				reading = slot.pet.reading or "孵化中",
 				income = slot.pet.income,
@@ -8489,6 +9605,25 @@ local function validateSelection(base, selectedIndices, minCount)
 	return selectedSlots, selectedChars
 end
 
+-- 合成手数料: 結果のランク（収入）で決まる。足りなければ作れない。
+function V12.synthFee(income)
+	for _, tier in ipairs(V12.SYNTH_FEES) do
+		if (income or 0) <= tier[1] then
+			return tier[2]
+		end
+	end
+	return 100000
+end
+function V12.chargeSynth(player, income)
+	local fee = V12.synthFee(income)
+	local money = getMoney(player)
+	if not money or money.Value < fee then
+		return nil, fee
+	end
+	money.Value = money.Value - fee
+	return fee, fee
+end
+
 -- 組み合わせを試す（サーバーで検証する）
 REM.tryCombine.OnServerInvoke = function(player, selectedIndices)
 	local baseIndex = playerBase[player]
@@ -8515,6 +9650,11 @@ REM.tryCombine.OnServerInvoke = function(player, selectedIndices)
 		return { success = false,
 			message = "🪨 石板の壁がいっぱい！壊して場所を空けてね" }
 	end
+	local fee = V12.chargeSynth(player, entry.income)
+	if not fee then
+		return { success = false,
+			message = "💰 " .. formatMoney(V12.synthFee(entry.income)) .. "円" }
+	end
 	local atBench = V12.nearBench(player)
 	local luck = V12.luckGlow(player)
 	local pet, isTablet = consumeAndDeliver(player, base, state,
@@ -8529,6 +9669,7 @@ REM.tryCombine.OnServerInvoke = function(player, selectedIndices)
 	bonus, benchDoubled = V12.benchBonus(player, bonus)
 	local tinyMessage = V12.spawnTinyPair(player, base,
 		entry.result, selectedChars)
+	registerKanjiLink(player, entry.result)
 	-- 訓読み完成ボーナス（発見済みでも毎回もらえる。
 	-- エリアが進んでもひらがなを取る理由になる）
 	local kunBonus = 0
@@ -8548,6 +9689,7 @@ REM.tryCombine.OnServerInvoke = function(player, selectedIndices)
 			.. (isTablet and "🪨石板に飾った！" or "")
 			.. "💰" .. formatMoney(income) .. "/秒"
 			.. (kunBonus > 0 and (" 訓読みボーナス 💰" .. formatMoney(kunBonus)) or "")
+			.. " -" .. formatMoney(fee) .. "円"
 			.. (bonus > 0 and (" 発見ボーナス 💰" .. formatMoney(bonus)
 				.. (benchDoubled and "（🧪台の前で2倍！）" or "")) or "")
 			.. (tinyMessage or ""),
@@ -8606,7 +9748,7 @@ REM12.convertPair.OnServerInvoke = function(player, index)
 			.. (pet and pet.sizeTier > 1
 				and (pet.sizeName .. "！") or "")
 			.. (isTablet and "🪨石板に飾った！" or "")
-			.. "💰" .. formatMoney(income) .. "/秒"
+			.. "💰" .. formatMoney(income) .. "/秒 -" .. formatMoney(fee) .. "円"
 			.. (bonus > 0 and (" 発見ボーナス 💰" .. formatMoney(bonus)
 				.. (benchDoubled and "（🧪台の前で2倍！）" or "")) or ""),
 	}
@@ -8793,6 +9935,11 @@ REM.fuseChars.OnServerInvoke = function(player, selectedIndices)
 		return { success = false,
 			message = "🪨 石板の壁がいっぱい！壊して場所を空けてね" }
 	end
+	local fee = V12.chargeSynth(player, resultIncome)
+	if not fee then
+		return { success = false,
+			message = "💰 " .. formatMoney(V12.synthFee(resultIncome)) .. "円" }
+	end
 	local pet, isTablet = consumeAndDeliver(player, base, state,
 		selectedSlots, resultChar, resultReading, resultIncome,
 		color, glow, sizeTier, gold, kind, false)
@@ -8804,6 +9951,7 @@ REM.fuseChars.OnServerInvoke = function(player, selectedIndices)
 	bonus, benchDoubled = V12.benchBonus(player, bonus)
 	local tinyMessage = V12.spawnTinyPair(player, base,
 		resultChar, selectedChars)
+	registerKanjiLink(player, resultChar)
 	tryPlacePending(player)
 	task.spawn(savePlayer, player)
 	local income = pet and pet.income or resultIncome
@@ -8818,7 +9966,7 @@ REM.fuseChars.OnServerInvoke = function(player, selectedIndices)
 				.. " ＝ 「" .. resultChar .. "」（" .. resultReading
 				.. "）" .. sizeName .. "！"
 				.. (isTablet and "🪨石板に飾った！" or "")
-				.. "💰" .. formatMoney(income) .. "/秒" }
+				.. "💰" .. formatMoney(income) .. "/秒 -" .. formatMoney(fee) .. "円" }
 	end
 	return { success = true, isNew = isNew, result = resultChar,
 		income = income, bonus = bonus,
@@ -8945,6 +10093,14 @@ REM.makeWord.OnServerInvoke = function(player, selectedIndices)
 	else
 		income = math.max(5, math.floor(materialIncome * 0.8))
 	end
+	local fee = 0
+	if entry then
+		fee = V12.chargeSynth(player, entry.income)
+		if not fee then
+			return { success = false,
+				message = "💰 " .. formatMoney(V12.synthFee(entry.income)) .. "円" }
+		end
+	end
 	local pet = consumeAndDeliver(player, base, state, selectedSlots,
 		text, entry and entry.reading or text, income,
 		isPhrase and COMBO_COLORS[entry.kind] or rollCharColor(),
@@ -8956,6 +10112,7 @@ REM.makeWord.OnServerInvoke = function(player, selectedIndices)
 	local benchDoubled
 	bonus, benchDoubled = V12.benchBonus(player, bonus)
 	local tinyMessage = V12.spawnTinyPair(player, base, text, tokens)
+	registerKanjiLink(player, text)
 	local message
 	if isTablet then
 		message = (isPhrase and "🌟 " or "🪨 ") .. "石板「" .. text
@@ -8963,6 +10120,9 @@ REM.makeWord.OnServerInvoke = function(player, selectedIndices)
 	else
 		message = (isPhrase and "🌟 " or "✨ ") .. "「" .. text
 			.. "」ができた！💰" .. formatMoney(pet and pet.income or income) .. "/秒"
+	end
+	if fee > 0 then
+		message = message .. " -" .. formatMoney(fee) .. "円"
 	end
 	if bonus > 0 then
 		message = message .. " 発見ボーナス 💰" .. formatMoney(bonus)
@@ -9121,7 +10281,7 @@ end
 -- 図鑑（未発見の答えは送らない。ヒントを買うと少しずつ詳しくなる）
 REM.getZukan.OnServerInvoke = function(player)
 	local state = playerState[player]
-	local hintLevel = state and state.hint or 0
+	local hintLevel = state and V12.syncHint(player) or 0
 	local gate = state and nextGate(player) or nil
 	local gatePasswordText = gate and gatePassword(player, gate) or nil
 	-- 合言葉ヒントは買った人だけに、自分の合言葉の分だけ1つ出す。
@@ -9197,19 +10357,47 @@ REM.getZukan.OnServerInvoke = function(player)
 end
 
 -- ===== お店（買い物はここで。台に乗る支払いは廃止）=====
+function V12.bagTotal(state)
+	local total = 0
+	for _, n in pairs(state and state.bagItems or {}) do
+		total = total + n
+	end
+	return total
+end
+-- 手に入れたら、枠が空いていればそのまま持ち物へ入れる
+function V12.autoBag(state, kind, count)
+	if not state then return end
+	state.bagItems = state.bagItems or {}
+	local room = 5 - V12.bagTotal(state)
+	local add = math.min(room, count or 1)
+	if add > 0 then
+		state.bagItems[kind] = (state.bagItems[kind] or 0) + add
+	end
+end
 local function itemCounts(state)
 	local counts = {}
 	for kind in pairs(V12.ITEM_PRICES) do
 		counts[kind] = state and state.items and state.items[kind] or 0
 	end
+	counts.bag = {}
+	for kind in pairs(V12.ITEM_PRICES) do
+		counts.bag[kind] = state and state.bagItems
+			and state.bagItems[kind] or 0
+	end
+	counts.bagTotal = V12.bagTotal(state)
 	return counts
 end
 
 local function shopLevelText(kind, state)
 	if kind == "shoe" then
 		return "Lv" .. state.shoe
+	elseif kind == "leg" then
+		return "Lv" .. (state.legLevel or 0)
+	elseif kind == "carry" then
+		return "Lv" .. (state.carryLevel or 0)
+			.. "（" .. V12.carryCap(state) .. "個）"
 	elseif kind == "expand" then
-		return EXPAND_SLOTS[state.expand + 1] .. "個"
+		return V12.slotCapacity(state) .. "個"
 	elseif kind == "omamori" then
 		return "Lv" .. state.omamori
 	elseif kind == "hint" then
@@ -9221,6 +10409,15 @@ local function shopLevelText(kind, state)
 	elseif kind == "third" then
 		return state.thirdFloor and "三階建て"
 			or (state.secondFloor and "二階建て" or "まだ一階")
+	elseif kind == "headlight" then
+		return state.headlight and "ついてる" or "まだ"
+	elseif kind == "hlrange" then
+		return "距離 " .. (state.headlightRange or 0)
+	elseif kind == "hlangle" then
+		return "範囲 " .. (state.headlightAngle or 0)
+	elseif kind == "hlreset" then
+		return "距離 " .. (state.headlightRange or 0)
+			.. " / 範囲 " .. (state.headlightAngle or 0)
 	elseif kind == "dragon" then
 		return (state.dragonLevel or 0) > 0
 			and ("段階" .. state.dragonLevel) or "まだない"
@@ -9274,6 +10471,9 @@ end
 
 local function getShopState(player)
 	local state = playerState[player]
+	if state then
+		V12.syncHint(player) -- 門を越えていたらヒント表示もゼロから
+	end
 	local money = getMoney(player)
 	local items = {}
 	-- 実物のお店（カウンター前）で開くと全品2割引。
@@ -9360,6 +10560,64 @@ REM12.getItems.OnServerInvoke = function(player)
 	return itemCounts(playerState[player])
 end
 
+-- 持ち物: 入れる/出す/捨てる/渡す（最大5個。卵の枠とは別）
+REM12.bagAction.OnServerInvoke = function(player, action, kind, targetUserId)
+	local state = playerState[player]
+	if not state or not V12.ITEM_PRICES[kind] then
+		return { success = false, itemCounts = itemCounts(state) }
+	end
+	state.items = state.items or {}
+	state.bagItems = state.bagItems or {}
+	local bag = state.bagItems[kind] or 0
+	if action == "in" then
+		if bag >= (state.items[kind] or 0)
+			or V12.bagTotal(state) >= 5 then
+			return { success = false, itemCounts = itemCounts(state) }
+		end
+		state.bagItems[kind] = bag + 1
+	elseif action == "out" then
+		if bag <= 0 then
+			return { success = false, itemCounts = itemCounts(state) }
+		end
+		state.bagItems[kind] = bag - 1
+	elseif action == "drop" then
+		if (state.items[kind] or 0) <= 0 then
+			return { success = false, itemCounts = itemCounts(state) }
+		end
+		state.items[kind] = state.items[kind] - 1
+		if bag > state.items[kind] then
+			state.bagItems[kind] = state.items[kind]
+		end
+	elseif action == "give" then
+		local target
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other.UserId == targetUserId and other ~= player then
+				target = other
+				break
+			end
+		end
+		local targetState = target and playerState[target]
+		if not targetState or (state.items[kind] or 0) <= 0 then
+			return { success = false, itemCounts = itemCounts(state) }
+		end
+		targetState.items = targetState.items or {}
+		if (targetState.items[kind] or 0) >= V12.ITEM_MAX then
+			return { success = false, itemCounts = itemCounts(state) }
+		end
+		state.items[kind] = state.items[kind] - 1
+		if bag > state.items[kind] then
+			state.bagItems[kind] = state.items[kind]
+		end
+		targetState.items[kind] = (targetState.items[kind] or 0) + 1
+		V12.autoBag(targetState, kind, 1)
+		task.spawn(savePlayer, target)
+	else
+		return { success = false, itemCounts = itemCounts(state) }
+	end
+	task.spawn(savePlayer, player)
+	return { success = true, itemCounts = itemCounts(state) }
+end
+
 REM.buyItem.OnServerInvoke = function(player, kind)
 	local state = playerState[player]
 	local money = getMoney(player)
@@ -9369,11 +10627,17 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 		return { success = false, message = "いまは買えないみたい",
 			state = getShopState(player) }
 	end
+	V12.syncHint(player) -- 門を越えていたらヒントはゼロから買い直し
 	local price = shopPrice(kind, state)
 	local defName = def.icon .. " " .. def.name
 	if not price then
 		local message = defName .. " は最大までアップ済み！"
-		if kind == "third" and not state.secondFloor then
+		if (kind == "hlrange" or kind == "hlangle"
+			or kind == "hlreset") and not state.headlight then
+			message = "🔦 ヘッドライト"
+		elseif kind == "headlight" and state.headlight then
+			message = "🔦 ヘッドライトはもう持ってるよ。夜になると自動でつくよ"
+		elseif kind == "third" and not state.secondFloor then
 			message = "🏯 三階建ては二階建てになってから。二階建てはお店で買えるし、四字熟語・ことわざ完成でも無料でなるよ"
 		elseif string.match(kind, "^wrench_") then
 			message = defName .. " はいま買えないみたい"
@@ -9404,6 +10668,14 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 		state.shoe = state.shoe + 1
 		applySpeed(player)
 		message = "👟 くつLv" .. state.shoe .. "！足が速くなった"
+	elseif kind == "leg" then
+		state.legLevel = (state.legLevel or 0) + 1
+		applySpeed(player)
+		message = "🦵 あしLv" .. state.legLevel .. "！足が速くなった"
+	elseif kind == "carry" then
+		state.carryLevel = (state.carryLevel or 0) + 1
+		message = "🎒 かばんLv" .. state.carryLevel
+			.. "！卵を" .. V12.carryCap(state) .. "個まで運べる"
 	elseif kind == "expand" then
 		state.expand = state.expand + 1
 		applyExpansionVisual(base, state.expand)
@@ -9411,7 +10683,7 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 		renderTablets(base)
 		tryPlacePending(player)
 		message = "🏠 基地が広くなった！置ける文字 "
-			.. EXPAND_SLOTS[state.expand + 1] .. "個"
+			.. V12.slotCapacity(state) .. "個"
 	elseif kind == "omamori" then
 		state.omamori = state.omamori + 1
 		message = "🧧 おまもりLv" .. state.omamori
@@ -9425,7 +10697,8 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 			"💡 ヒントLv4！次の門の合言葉の読み方が図鑑に出る",
 			"💡 ヒントLv5！次の門の合言葉そのものが図鑑に出る",
 		}
-		message = hintMessages[state.hint] or "💡 ヒントを買った"
+		message = (hintMessages[state.hint] or "💡 ヒントを買った")
+			.. "（門を開けるとゼロに戻って買い直しだよ）"
 	elseif kind == "wall" then
 		state.wallLevel = (state.wallLevel or 0) + 1
 		applyBaseDecor(base)
@@ -9435,11 +10708,13 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 	elseif kind == "second" then
 		state.secondFloor = true
 		applyBaseDecor(base)
-		message = "🏠 基地が二階建てになった！階段から上がれるよ"
+		tryPlacePending(player)
+		message = "🏠 基地が二階建てになった！南の階段から上がれて、二階にも文字を12個置けるよ"
 	elseif kind == "third" then
 		state.thirdFloor = true
 		applyBaseDecor(base)
-		message = "🏯 基地が三階建てになった！階段から上がれるよ"
+		tryPlacePending(player)
+		message = "🏯 基地が三階建てになった！二階の東から階段で上がれて、三階にも文字を12個置けるよ"
 	elseif kind == "dragon" then
 		state.dragonLevel = (state.dragonLevel or 0) + 1
 		applyBaseDecor(base)
@@ -9449,6 +10724,24 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 			message = "🐉 金の龍像（段階" .. state.dragonLevel
 				.. "）を基地に置いた！"
 		end
+	elseif kind == "headlight" then
+		state.headlight = true
+		V12.applyHeadlight(player)
+		message = "🔦 ヘッドライトを買った！夜になると自動でついて、進む方向だけを照らすよ"
+	elseif kind == "hlrange" or kind == "hlangle" then
+		if kind == "hlrange" then
+			state.headlightRange = (state.headlightRange or 0) + 1
+		else
+			state.headlightAngle = (state.headlightAngle or 0) + 1
+		end
+		V12.applyHeadlight(player)
+		message = "🔦 距離 " .. (state.headlightRange or 0)
+			.. " / 範囲 " .. (state.headlightAngle or 0)
+	elseif kind == "hlreset" then
+		state.headlightRange = 0
+		state.headlightAngle = 0
+		V12.applyHeadlight(player)
+		message = "🔦 距離 0 / 範囲 0"
 	elseif string.match(kind, "^acc_") then
 		local accId = string.match(kind, "^acc_(%w+)$")
 		local def = V12.ACCESSORIES[accId]
@@ -9512,6 +10805,7 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 				state.items = state.items or {}
 				state.items[prize[1]] = math.min(V12.ITEM_MAX,
 					(state.items[prize[1]] or 0) + prize[2])
+				V12.autoBag(state, prize[1], prize[2])
 			end
 			table.insert(results, { icon = tier.icon,
 				rarity = tier.rarity, name = prizeName, short = shortName })
@@ -9551,6 +10845,7 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 	elseif V12.ITEM_PRICES[kind] then
 		state.items = state.items or {}
 		state.items[kind] = (state.items[kind] or 0) + 1
+		V12.autoBag(state, kind, 1)
 		message = defName .. " を買った！（もってる "
 			.. state.items[kind] .. "個）"
 	elseif string.match(kind, "^roof_") then
@@ -9725,9 +11020,14 @@ REM12.useItem.OnServerInvoke = function(player, kind)
 			itemCounts = itemCounts(state) }
 	end
 	state.items = state.items or {}
-	if (state.items[kind] or 0) <= 0 then
+	if kind == "can" or kind == "gum" or kind == "squeeze" then
+		return { success = false, message = "",
+			itemCounts = itemCounts(state) }
+	end
+	if (state.items[kind] or 0) <= 0
+		or ((state.bagItems or {})[kind] or 0) <= 0 then
 		return { success = false,
-			message = "持ってないよ。お店で買ってね",
+			message = "🎒 " .. V12.bagTotal(state) .. "/5",
 			itemCounts = itemCounts(state) }
 	end
 	local now = os.clock()
@@ -9891,6 +11191,7 @@ REM12.useItem.OnServerInvoke = function(player, kind)
 		end)
 	end
 	state.items[kind] = state.items[kind] - 1
+	state.bagItems[kind] = math.max(0, (state.bagItems[kind] or 1) - 1)
 	task.spawn(savePlayer, player)
 	return { success = true, message = message,
 		itemCounts = itemCounts(state), markers = markers,
@@ -9956,7 +11257,9 @@ REM12.callChar.OnServerInvoke = function(player, char)
 			itemCounts = itemCounts(state) }
 	end
 	state.items = state.items or {}
-	if (state.items.call or 0) <= 0 then
+	state.bagItems = state.bagItems or {}
+	if (state.items.call or 0) <= 0
+		or (state.bagItems.call or 0) <= 0 then
 		return { success = false,
 			message = "📣 呼ぶボタンを持ってないよ",
 			itemCounts = itemCounts(state) }
@@ -9980,6 +11283,7 @@ REM12.callChar.OnServerInvoke = function(player, char)
 			itemCounts = itemCounts(state) }
 	end
 	state.items.call = state.items.call - 1
+	state.bagItems.call = state.bagItems.call - 1
 	if slot then
 		placeChar(base, slot, entry.char, entry.reading, entry.income,
 			rollCharColor(), true, rollSizeTier())
@@ -10005,7 +11309,9 @@ REM12.gildChar.OnServerInvoke = function(player, kind, id)
 		return { success = false, message = "いまはできないみたい" }
 	end
 	state.items = state.items or {}
-	if (state.items.gild or 0) <= 0 then
+	state.bagItems = state.bagItems or {}
+	if (state.items.gild or 0) <= 0
+		or (state.bagItems.gild or 0) <= 0 then
 		return { success = false,
 			message = "✨ 金文字チケットを持ってないよ。お店で買ってね",
 			itemCounts = itemCounts(state) }
@@ -10047,6 +11353,7 @@ REM12.gildChar.OnServerInvoke = function(player, kind, id)
 			end
 		end
 		state.items.gild = state.items.gild - 1
+		state.bagItems.gild = state.bagItems.gild - 1
 		task.spawn(savePlayer, player)
 		return { success = true,
 			message = "✨ 「" .. pet.char .. "」が金文字になった！💰"
@@ -10064,6 +11371,7 @@ REM12.gildChar.OnServerInvoke = function(player, kind, id)
 				tablet.income = math.floor((tablet.income or 0)
 					* V12.GILD_MULT)
 				state.items.gild = state.items.gild - 1
+		state.bagItems.gild = state.bagItems.gild - 1
 				renderTablets(base)
 				task.spawn(savePlayer, player)
 				return { success = true,
@@ -10351,6 +11659,23 @@ do
 	end
 end
 
+-- セーブスロット（2026-12-28 達也「セーブ状態を複数もつことは
+-- できるのかな。今の状態をセーブして、最初からスタート、みたいな」）。
+-- スロットは3つ。スロット1は今までのキー（player_ユーザーID）そのままで、
+-- 今のセーブがそのままスロット1になる。2・3は末尾に _s2 / _s3。
+-- どのスロットを使っているかは _meta キーに保存し、次に入ったときも
+-- 同じスロットから始まる。
+local SaveSlot = { count = 3 }
+function SaveSlot.key(player, slot)
+	if slot and slot > 1 then
+		return "player_" .. player.UserId .. "_s" .. slot
+	end
+	return "player_" .. player.UserId
+end
+function SaveSlot.metaKey(player)
+	return "player_" .. player.UserId .. "_meta"
+end
+
 local function serializePlayer(player)
 	local state = playerState[player]
 	local baseIndex = playerBase[player]
@@ -10406,11 +11731,15 @@ local function serializePlayer(player)
 	end
 	return {
 		version = 3,
+		saveSlot = state.saveSlot or 1,
 		money = money and money.Value or 0,
 		training = state.training,
 		shoe = state.shoe, machine = state.machine,
+		legLevel = state.legLevel or 0,
+		carryLevel = state.carryLevel or 0,
 		expand = state.expand, omamori = state.omamori,
 		hint = state.hint or 0,
+		hintGate = state.hintGate or 0,
 		gatePasswords = state.gatePasswords or {},
 		discovered = discoveredIds,
 		chars = chars,
@@ -10426,6 +11755,10 @@ local function serializePlayer(player)
 		roofOwned = roofOwnedList,
 		items = state.items or {},
 		shield = state.shield or false,
+		headlight = state.headlight or false,
+		headlightRange = state.headlightRange or 0,
+		headlightAngle = state.headlightAngle or 0,
+		bagItems = state.bagItems or {},
 		accessories = accessoryList,
 		equippedAccessory = state.equippedAccessory,
 		wrenchUses = wrenchList,
@@ -10436,53 +11769,38 @@ function savePlayer(player)
 	local state = playerState[player]
 	if not saveStore or not state or not state.dataLoaded
 		or state.resetting then
-		return -- 読み込み失敗時・リセット中は既存データを上書きしない
+		-- 読み込み失敗時・リセット中は既存データを上書きしない
+		return false
 	end
 	local generation = state.saveGeneration or 0
 	local data = serializePlayer(player)
 	if not data then
-		return
+		return false
 	end
+	local written = false
 	local ok, err = pcall(function()
-		-- リセットが始まっていたら古いデータを書かない
+		-- リセット・スロット切替が始まっていたら古いデータを書かない
 		if (state.saveGeneration or 0) ~= generation
 			or state.resetting then
 			return
 		end
-		saveStore:SetAsync("player_" .. player.UserId, data)
+		saveStore:SetAsync(SaveSlot.key(player, state.saveSlot), data)
+		written = true
 	end)
 	if not ok then
 		warn("[文字を盗め] セーブに失敗: " .. player.Name
 			.. " " .. tostring(err))
+		return false
 	end
+	return written
 end
 
-local function loadPlayerData(player)
+-- セーブデータを今の状態へ適用する（入室時とスロット切替で共通）。
+-- 呼ぶ前に状態は初期化済み（新規入室 or clearPlayerState）であること。
+local function applySaveData(player, data)
 	local state = playerState[player]
-	if not state then
+	if not state or type(data) ~= "table" then
 		return
-	end
-	if not saveStore then
-		state.dataLoaded = false
-		return
-	end
-	local generation = state.saveGeneration or 0
-	local ok, data = pcall(function()
-		return saveStore:GetAsync("player_" .. player.UserId)
-	end)
-	if (state.saveGeneration or 0) ~= generation then
-		return -- 読み込み中にリセットされたら古いデータを復元しない
-	end
-	if not ok then
-		warn("[文字を盗め] セーブデータの読み込みに失敗。"
-			.. "初期状態で開始し、このセッションでは保存しません: "
-			.. player.Name .. " " .. tostring(data))
-		state.dataLoaded = false
-		return
-	end
-	state.dataLoaded = true
-	if type(data) ~= "table" then
-		return -- 新規プレイヤー
 	end
 	-- 値を安全な範囲に収めて復元する
 	local function clampInt(value, minValue, maxValue, fallback)
@@ -10505,13 +11823,17 @@ local function loadPlayerData(player)
 		state.training = TRAINING_CUMULATIVE[oldLevel + 1]
 	end
 	state.shoe = clampInt(data.shoe, 0, #SHOE_PRICES, 0)
+	-- 旧セーブには無いのでLv0（あし・かばんはスロットごとに保存）
+	state.legLevel = clampInt(data.legLevel, 0, #V12.LEG_PRICES, 0)
+	state.carryLevel = clampInt(data.carryLevel, 0, #V12.CARRY_PRICES, 0)
 	state.machine = clampInt(data.machine, 1, #MACHINE_MULT, 1)
 	state.expand = clampInt(data.expand, 0, #EXPAND_SLOTS - 1, 0)
 	state.omamori = clampInt(data.omamori, 0, #OMAMORI_PRICES, 0)
 	state.hint = clampInt(data.hint, 0, #HINT_PRICES, 0)
 	-- v12（旧セーブには無いので初期値になる）
 	state.wallLevel = clampInt(data.wallLevel, 0, #V12.WALL_PRICES, 0)
-	state.thirdFloor = data.thirdFloor == true
+	state.secondFloor = data.secondFloor == true
+	state.thirdFloor = data.thirdFloor == true and state.secondFloor
 	state.dragonLevel = clampInt(data.dragonLevel, 0, #V12.DRAGON_PRICES, 0)
 	state.roofColor = clampInt(data.roofColor, 0, #V12.ROOF_COLORS, 0)
 	state.monuments = {}
@@ -10537,6 +11859,20 @@ local function loadPlayerData(player)
 		end
 	end
 	state.shield = data.shield == true
+	state.headlight = data.headlight == true -- 旧セーブには無い
+	state.headlightRange = clampInt(data.headlightRange, 0, 10, 0)
+	state.headlightAngle = clampInt(data.headlightAngle, 0,
+		10 - state.headlightRange, 0)
+	state.bagItems = {}
+	if type(data.bagItems) == "table" then
+		local total = 0
+		for kind in pairs(V12.ITEM_PRICES) do
+			local n = clampInt(data.bagItems[kind], 0,
+				math.min(5 - total, state.items[kind] or 0), 0)
+			if n > 0 then state.bagItems[kind] = n end
+			total = total + n
+		end
+	end
 	state.accessories = {}
 	if type(data.accessories) == "table" then
 		for _, accId in ipairs(data.accessories) do
@@ -10609,6 +11945,19 @@ local function loadPlayerData(player)
 				end
 			end
 		end
+	end
+	-- ヒントは門ごと。旧セーブ（hintGateなし）は今の門の分として
+	-- 引き継ぎ、門がずれていたらゼロに戻す。
+	local hintGateNow = nextGate(player)
+	local hintGateIndex = hintGateNow and hintGateNow.index or 0
+	if type(data.hintGate) == "number" then
+		state.hintGate = clampInt(data.hintGate, 0, #GATES, hintGateIndex)
+	else
+		state.hintGate = hintGateIndex
+	end
+	if state.hintGate ~= hintGateIndex then
+		state.hint = 0
+		state.hintGate = hintGateIndex
 	end
 	local money = getMoney(player)
 	if money and type(data.money) == "number" then
@@ -10731,7 +12080,6 @@ local function loadPlayerData(player)
 			end
 		end
 	end
-	state.secondFloor = data.secondFloor == true
 	if baseIndex then
 		applyBaseDecor(bases[baseIndex])
 		renderTablets(bases[baseIndex])
@@ -10743,10 +12091,64 @@ local function loadPlayerData(player)
 			.. "件のっていたよ！")
 	end
 	V12.applyAccessory(player)
+	V12.applyHeadlight(player)
 	applySpeed(player)
 	print("[文字を盗め] セーブデータを復元: " .. player.Name
+		.. " スロット" .. (state.saveSlot or 1)
 		.. " 文字" .. (type(data.chars) == "table" and #data.chars or 0)
 		.. "個 図鑑" .. state.discoveredCount)
+end
+
+local function loadPlayerData(player)
+	local state = playerState[player]
+	if not state then
+		return
+	end
+	if not saveStore then
+		state.dataLoaded = false
+		return
+	end
+	local generation = state.saveGeneration or 0
+	-- まず、どのスロットを使っていたかを読む。読めなかったら
+	-- 違うスロットへ上書きしてしまう恐れがあるので、初期状態で
+	-- 遊べるがこのセッションでは保存しない（従来の安全策）。
+	local metaOk, meta = pcall(function()
+		return saveStore:GetAsync(SaveSlot.metaKey(player))
+	end)
+	if (state.saveGeneration or 0) ~= generation then
+		return
+	end
+	if not metaOk then
+		warn("[文字を盗め] セーブスロット情報の読み込みに失敗。"
+			.. "初期状態で開始し、このセッションでは保存しません: "
+			.. player.Name .. " " .. tostring(meta))
+		state.dataLoaded = false
+		return
+	end
+	if type(meta) == "table" and type(meta.activeSlot) == "number" then
+		state.saveSlot = math.clamp(math.floor(meta.activeSlot),
+			1, SaveSlot.count)
+	else
+		state.saveSlot = 1 -- 今までのセーブはスロット1
+	end
+	local ok, data = pcall(function()
+		return saveStore:GetAsync(SaveSlot.key(player, state.saveSlot))
+	end)
+	if (state.saveGeneration or 0) ~= generation then
+		return -- 読み込み中にリセットされたら古いデータを復元しない
+	end
+	if not ok then
+		warn("[文字を盗め] セーブデータの読み込みに失敗。"
+			.. "初期状態で開始し、このセッションでは保存しません: "
+			.. player.Name .. " " .. tostring(data))
+		state.dataLoaded = false
+		return
+	end
+	state.dataLoaded = true
+	if type(data) ~= "table" then
+		return -- 新規プレイヤー（または空のスロット）
+	end
+	applySaveData(player, data)
 end
 
 -- 定期セーブ（2分ごと）
@@ -10982,31 +12384,14 @@ Players.PlayerRemoving:Connect(function(player)
 	end
 end)
 
--- ===== セーブデータを消して最初から =====
--- Roblox標準の削除機能はないので、ゲーム内でDataStoreのキーを消し、
--- 状態・基地・門を初期化する。他プレイヤーには影響しない。
-REM.resetSave.OnServerInvoke = function(player)
+-- 状態・基地・お金を初期化する（セーブデータ自体は消さない）。
+-- 「最初から」とセーブスロット切替の両方で使う。
+-- saveSlot / dataLoaded / saveGeneration / resetting は触らない
+-- （呼び出し側が管理する）。
+local function clearPlayerState(player)
 	local state = playerState[player]
 	if not state then
-		return { success = false, message = "いまはできないみたい" }
-	end
-	if state.resetting then
-		return { success = false, message = "いま消しているところだよ" }
-	end
-	state.resetting = true
-	state.saveGeneration = (state.saveGeneration or 0) + 1
-	-- まず保存データを消す。失敗したら状態は変えずに中止する
-	if saveStore then
-		local ok, err = pcall(function()
-			saveStore:RemoveAsync("player_" .. player.UserId)
-		end)
-		if not ok then
-			state.resetting = false
-			warn("[文字を盗め] セーブ削除に失敗: " .. player.Name
-				.. " " .. tostring(err))
-			return { success = false,
-				message = "消せなかった…もう一度ためしてね" }
-		end
+		return
 	end
 	-- 運搬中・交換申し込み中を破棄する
 	endCarry(player, false)
@@ -11024,10 +12409,13 @@ REM.resetSave.OnServerInvoke = function(player)
 	-- 状態を初期化（合言葉は空にして再抽選させる）
 	state.training = 0
 	state.shoe = 0
+	state.legLevel = 0
+	state.carryLevel = 0
 	state.machine = 1
 	state.expand = 0
 	state.omamori = 0
 	state.hint = 0
+	state.hintGate = 1
 	state.gatePasswords = {}
 	state.pity = 0
 	state.pendingEggs = {}
@@ -11044,12 +12432,17 @@ REM.resetSave.OnServerInvoke = function(player)
 	state.roofOwned = {}
 	state.items = {}
 	state.shield = false
+	state.headlight = false
+	state.headlightRange = 0
+	state.headlightAngle = 0
+	state.bagItems = {}
 	state.accessories = {}
 	state.equippedAccessory = nil
 	state.wrenches = {}
 	state.flyUntil = nil
 	V12.setFlightWings(player, false)
 	V12.applyAccessory(player)
+	V12.applyHeadlight(player)
 	state.speedBoostUntil = nil
 	state.jumpBoostUntil = nil
 	state.incomeBoostUntil = nil
@@ -11058,6 +12451,8 @@ REM.resetSave.OnServerInvoke = function(player)
 	state.inRiver = false
 	state.prevX = nil
 	state.gateAnnounceAt = nil
+	state.loading = false
+	state.loadDiscoveries = 0
 	local leaderstats = player:FindFirstChild("leaderstats")
 	if leaderstats then
 		local money = leaderstats:FindFirstChild("お金")
@@ -11081,6 +12476,36 @@ REM.resetSave.OnServerInvoke = function(player)
 		renderTablets(base)
 		updateMachineLabels(base)
 	end
+end
+
+-- ===== セーブデータを消して最初から（今のスロットだけ）=====
+-- Roblox標準の削除機能はないので、ゲーム内でDataStoreのキーを消し、
+-- 状態・基地・門を初期化する。他プレイヤー・他のスロットには影響しない。
+REM.resetSave.OnServerInvoke = function(player)
+	local state = playerState[player]
+	if not state then
+		return { success = false, message = "いまはできないみたい" }
+	end
+	if state.resetting then
+		return { success = false, message = "いま消しているところだよ" }
+	end
+	state.resetting = true
+	state.saveGeneration = (state.saveGeneration or 0) + 1
+	-- まず保存データを消す。失敗したら状態は変えずに中止する
+	if saveStore then
+		local ok, err = pcall(function()
+			-- 消すのは今のスロットだけ。他のスロットは残る
+			saveStore:RemoveAsync(SaveSlot.key(player, state.saveSlot))
+		end)
+		if not ok then
+			state.resetting = false
+			warn("[文字を盗め] セーブ削除に失敗: " .. player.Name
+				.. " " .. tostring(err))
+			return { success = false,
+				message = "消せなかった…もう一度ためしてね" }
+		end
+	end
+	clearPlayerState(player)
 	-- 門の結界を自分にだけ再表示し、安全地帯へ戻す
 	REM.gateReset:FireClient(player)
 	sendStoneHint(player) -- 石碑も最初の門のヒントに戻す
@@ -11088,6 +12513,7 @@ REM.resetSave.OnServerInvoke = function(player)
 	local character = player.Character
 	local root = character
 		and character:FindFirstChild("HumanoidRootPart")
+	local baseIndex = playerBase[player]
 	if root and baseIndex then
 		root.CFrame = CFrame.lookAt(
 			bases[baseIndex].center + Vector3.new(21, 4, 7),
@@ -11098,8 +12524,144 @@ REM.resetSave.OnServerInvoke = function(player)
 	state.dataLoaded = true
 	state.resetting = false
 	savePlayer(player)
-	announce(player, "🌱 最初からスタート！")
-	return { success = true, message = "🌱 最初からスタート！" }
+	local message = "🌱 スロット" .. (state.saveSlot or 1)
+		.. "で最初からスタート！"
+	announce(player, message)
+	return { success = true, message = message,
+		itemCounts = itemCounts(state) }
+end
+
+-- ===== セーブスロットの一覧・切替 =====
+-- 一覧: 各スロットのお金・図鑑・文字の数（今のスロットは現在の状態）。
+-- 切替: 今の状態を今のスロットへ保存してから、相手スロットを
+-- 読み込んで状態・基地・門・装備をそちらに置き換える。
+-- 保存や読み込みに失敗したら切り替えず、今の状態のままにする
+-- （データが消える方向には進まない）。
+REM12.saveSlots.OnServerInvoke = function(player, action, slot)
+	local state = playerState[player]
+	if not state then
+		return { success = false, message = "いまはできないみたい" }
+	end
+	local active = state.saveSlot or 1
+	if action == "list" then
+		local slots = {}
+		for n = 1, SaveSlot.count do
+			if n == active then
+				local money = getMoney(player)
+				local chars = #(state.tablets or {})
+				local baseIndex = playerBase[player]
+				if baseIndex then
+					for _, baseSlot in ipairs(bases[baseIndex].slots) do
+						if baseSlot.pet and baseSlot.pet.hatched then
+							chars = chars + 1
+						end
+					end
+				end
+				slots[n] = { slot = n, exists = true, current = true,
+					money = money and money.Value or 0,
+					discovered = state.discoveredCount or 0,
+					chars = chars }
+			elseif saveStore then
+				local ok, data = pcall(function()
+					return saveStore:GetAsync(SaveSlot.key(player, n))
+				end)
+				if ok and type(data) == "table" then
+					slots[n] = { slot = n, exists = true,
+						money = type(data.money) == "number"
+							and data.money or 0,
+						discovered = type(data.discovered) == "table"
+							and #data.discovered or 0,
+						chars = (type(data.chars) == "table"
+							and #data.chars or 0)
+							+ (type(data.tablets) == "table"
+							and #data.tablets or 0) }
+				elseif ok then
+					slots[n] = { slot = n, exists = false }
+				else
+					slots[n] = { slot = n, unknown = true }
+				end
+			else
+				slots[n] = { slot = n, unknown = true }
+			end
+		end
+		return { success = true, active = active, slots = slots }
+	end
+	if action ~= "switch" then
+		return { success = false, message = "いまはできないみたい" }
+	end
+	slot = type(slot) == "number" and math.floor(slot) or 0
+	if slot < 1 or slot > SaveSlot.count or slot == active then
+		return { success = false, message = "そのスロットには変えられないよ" }
+	end
+	if state.resetting then
+		return { success = false, message = "いま切り替え中だよ" }
+	end
+	if not saveStore or not state.dataLoaded then
+		-- 読み込みに失敗したセッションでは、保存先を取り違えて
+		-- 既存データを上書きしないよう切り替えない
+		return { success = false,
+			message = "セーブの読み込みに失敗してるから切り替えられないよ" }
+	end
+	-- 1. 今の状態を今のスロットへ保存する（失敗したら中止）
+	if not savePlayer(player) then
+		return { success = false,
+			message = "今の状態を保存できなかった…切り替えはやめたよ" }
+	end
+	-- 2. 相手スロットを読む（失敗したら中止。状態はまだ無傷）
+	local readOk, data = pcall(function()
+		return saveStore:GetAsync(SaveSlot.key(player, slot))
+	end)
+	if not readOk then
+		warn("[文字を盗め] スロット読み込みに失敗: " .. player.Name
+			.. " " .. tostring(data))
+		return { success = false,
+			message = "スロット" .. slot .. "を読めなかった…もう一度ためしてね" }
+	end
+	-- 3. 次に入ったときも同じスロットになるよう先に記録する
+	local metaOk, metaErr = pcall(function()
+		saveStore:SetAsync(SaveSlot.metaKey(player),
+			{ activeSlot = slot })
+	end)
+	if not metaOk then
+		warn("[文字を盗め] スロット情報の保存に失敗: " .. player.Name
+			.. " " .. tostring(metaErr))
+		return { success = false,
+			message = "切り替えを保存できなかった…もう一度ためしてね" }
+	end
+	-- 4. 状態を初期化して相手スロットを適用する。
+	-- 切り替え中は定期セーブを止め、古い状態で上書きしない。
+	state.resetting = true
+	state.saveGeneration = (state.saveGeneration or 0) + 1
+	clearPlayerState(player)
+	state.saveSlot = slot
+	state.dataLoaded = true
+	if type(data) == "table" then
+		applySaveData(player, data)
+	end
+	-- 門の結界をこのスロットの開通状況に合わせる
+	REM.gateReset:FireClient(player)
+	for _, gate in ipairs(GATES) do
+		if gateUnlocked(player, gate) then
+			REM.openGate:FireClient(player, gate.index)
+		end
+	end
+	sendStoneHint(player)
+	applySpeed(player)
+	local character = player.Character
+	local root = character
+		and character:FindFirstChild("HumanoidRootPart")
+	local baseIndex = playerBase[player]
+	if root and baseIndex then
+		root.CFrame = CFrame.lookAt(
+			bases[baseIndex].center + Vector3.new(21, 4, 7),
+			bases[baseIndex].center + Vector3.new(100, 4, 7))
+	end
+	state.resetting = false
+	savePlayer(player) -- 空のスロットなら初期状態で作っておく
+	local message = "💾 スロット" .. slot .. "に切り替えたよ！"
+	announce(player, message)
+	return { success = true, message = message, active = slot,
+		itemCounts = itemCounts(state) }
 end
 
 -- ===== プレイヤーが入る・出る =====
@@ -11111,14 +12673,17 @@ Players.PlayerAdded:Connect(function(player)
 		end
 	end)
 	playerState[player] = {
-		training = 0, shoe = 0, machine = 1, expand = 0,
-		omamori = 0, hint = 0, gatePasswords = {},
+		training = 0, shoe = 0, legLevel = 0, carryLevel = 0,
+		machine = 1, expand = 0,
+		omamori = 0, hint = 0, hintGate = 1, gatePasswords = {},
 		pity = 0, pendingEggs = {},
 		discovered = {}, discoveredCount = 0,
 		tablets = {}, secondFloor = false, nextTabletId = 0,
 		wallLevel = 0, thirdFloor = false, dragonLevel = 0,
 		monuments = {}, roofColor = 0, roofOwned = {}, items = {},
 		accessories = {}, equippedAccessory = nil, wrenches = {},
+		headlight = false, headlightRange = 0, headlightAngle = 0,
+		bagItems = {}, saveSlot = 1,
 		onTreadmill = false, inRiver = false, popupAcc = 0, prevX = nil,
 		runTrack = nil, runCharacter = nil, dataLoaded = false,
 	}
@@ -11161,6 +12726,8 @@ Players.PlayerAdded:Connect(function(player)
 		applySpeed(player)
 		V12.applyAccessory(player)
 		local humanoid = character:WaitForChild("Humanoid")
+		character:WaitForChild("Head", 5)
+		V12.applyHeadlight(player)
 		if state then
 			state.climbing = false
 		end
