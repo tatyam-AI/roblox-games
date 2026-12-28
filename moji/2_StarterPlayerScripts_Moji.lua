@@ -1,4 +1,7 @@
--- 文字を盗め！ v8（画面側）
+-- 文字を盗め！ v12（画面側）
+-- v12: 消耗品ボタン（鈴・笛・レーダー・花火）、レーダーの光、
+--  金文字ボタン、お金の日本式単位表示（万・億・兆…無量大数）。
+--  石碑ヒントの文字はこの画面側で作るので、本人にだけ見える。
 -- 置き場所: StarterPlayer > StarterPlayerScripts に LocalScript を作って、この中身を貼る
 -- お金・速さの表示、組み合わせ台、図鑑、お店、門の結界、アナウンスを出します。
 
@@ -25,7 +28,24 @@ local openGateRemote = remotes:WaitForChild("OpenGate")
 local tradeRequestRemote = remotes:WaitForChild("TradeRequest")
 local tradeOfferRemote = remotes:WaitForChild("TradeOffer")
 local tradeRespondRemote = remotes:WaitForChild("TradeRespond")
+local resetSaveRemote = remotes:WaitForChild("ResetSave")
+local gateResetRemote = remotes:WaitForChild("GateReset")
+local getStoneHintRemote = remotes:WaitForChild("GetStoneHint")
+local stoneHintRemote = remotes:WaitForChild("StoneHint")
+local makeWordRemote = remotes:WaitForChild("MakeWord")
+local breakWordRemote = remotes:WaitForChild("BreakWord")
+local convertPairRemote = remotes:WaitForChild("ConvertPair")
+local useItemRemote = remotes:WaitForChild("UseItem")
+local gildCharRemote = remotes:WaitForChild("GildChar")
+local getItemsRemote = remotes:WaitForChild("GetItems")
+local radarMarkersRemote = remotes:WaitForChild("RadarMarkers")
+local getCallCharsRemote = remotes:WaitForChild("GetCallChars")
+local callCharRemote = remotes:WaitForChild("CallChar")
+local playSoundRemote = remotes:WaitForChild("PlaySound")
+local playSfx -- 後で定義（効果音）
 
+local refreshItemBar -- 後で定義（消耗品ボタンの個数表示）
+local updatePanelHudVisibility -- 後で定義（ウインドウとボタンの重なり回避）
 local gui = Instance.new("ScreenGui")
 gui.Name = "MojiGui"
 gui.ResetOnSpawn = false
@@ -56,8 +76,61 @@ end
 local moneyLabel = makeDisplay(UDim2.new(0, 10, 0, 64), "💰 0")
 local speedLabel = makeDisplay(UDim2.new(0, 10, 0, 124), "🏃 速さ 16")
 
+-- お金の表示: 3桁カンマ＋4桁ごとの漢字単位（万・億・兆…無量大数）。
+-- 例: 1000→「1,000」、30000000→「3,000万」、
+-- 表示は上位3単位グループまで（それより下の位は出さない。値は変えない）。
+-- 例: 4500010450→「45億1万450」、9845015420000→「9兆8,450億1,542万」。
+local MONEY_UNITS = {
+	{ 10 ^ 68, "無量大数" }, { 10 ^ 64, "不可思議" },
+	{ 10 ^ 60, "那由他" }, { 10 ^ 56, "阿僧祇" },
+	{ 10 ^ 52, "恒河沙" }, { 10 ^ 48, "極" }, { 10 ^ 44, "載" },
+	{ 10 ^ 40, "正" }, { 10 ^ 36, "澗" }, { 10 ^ 32, "溝" },
+	{ 10 ^ 28, "穣" }, { 10 ^ 24, "𥝱" }, { 10 ^ 20, "垓" },
+	{ 10 ^ 16, "京" }, { 10 ^ 12, "兆" }, { 10 ^ 8, "億" },
+	{ 10 ^ 4, "万" }, { 1, "" },
+}
+local function commaNumber(n)
+	local text = tostring(math.floor(n))
+	local result = ""
+	while #text > 3 do
+		result = "," .. string.sub(text, -3) .. result
+		text = string.sub(text, 1, -4)
+	end
+	return text .. result
+end
+local function formatMoney(amount)
+	amount = math.floor(math.abs(amount or 0))
+	if amount == 0 then
+		return "0"
+	end
+	local parts = {}
+	for _, unit in ipairs(MONEY_UNITS) do
+		-- double精度（約15桁）より下の桁は信用できないので出さない
+		if #parts > 0 and unit[1] < amount * 1e-13 then
+			break
+		end
+		local group
+		if unit[1] == 1 then
+			group = amount % 10000
+		else
+			-- 割り算の丸め誤差で9999と出ないよう少しだけ寄せる
+			group = math.floor(amount / unit[1] * (1 + 1e-13)) % 10000
+			if unit[1] == 10 ^ 68 then
+				group = math.floor(amount / unit[1] * (1 + 1e-13))
+			end
+		end
+		if group > 0 then
+			table.insert(parts, commaNumber(group) .. unit[2])
+			if #parts >= 3 then
+				break
+			end
+		end
+	end
+	return table.concat(parts, "")
+end
+
 local function updateHud()
-	moneyLabel.Text = "💰 " .. money.Value
+	moneyLabel.Text = "💰 " .. formatMoney(money.Value)
 	speedLabel.Text = "🏃 速さ " .. speed.Value
 end
 money.Changed:Connect(updateHud)
@@ -66,7 +139,7 @@ updateHud()
 
 -- アナウンス（画面の上に出るお知らせ）
 local announceLabel = Instance.new("TextLabel")
-announceLabel.Size = UDim2.new(0.8, 0, 0, 54)
+announceLabel.Size = UDim2.new(0.8, -76, 0, 54) -- 右のアイコン列に重ならないよう狭める
 announceLabel.Position = UDim2.new(0.1, 0, 0, 64)
 announceLabel.BackgroundColor3 = Color3.fromRGB(40, 40, 70)
 announceLabel.BackgroundTransparency = 0.15
@@ -75,6 +148,7 @@ announceLabel.Font = Enum.Font.SourceSansBold
 announceLabel.TextSize = 24
 announceLabel.TextWrapped = true
 announceLabel.Visible = false
+announceLabel.ZIndex = 30 -- ウインドウの上でも読めるように
 announceLabel.Parent = gui
 addCorner(announceLabel, 14)
 
@@ -83,33 +157,73 @@ local function showAnnounce(text)
 	announceToken = announceToken + 1
 	local token = announceToken
 	announceLabel.Text = text
+	-- 解説付き（2行）のときは高くして長めに出す。
+	-- ガチャ結果はみんな同じものが見える。レアなものは金色で目立たせ、
+	-- 10連（3行）は少し小さい文字で全部読めるようにする。
+	local lineCount = 1
+	for _ in string.gmatch(text, "\n") do
+		lineCount = lineCount + 1
+	end
+	local isLegend = string.find(text, "👼", 1, true) ~= nil
+	local isSuper = string.find(text, "🌟超激レア", 1, true) ~= nil
+		or string.find(text, "🌟✨", 1, true) ~= nil
+	local isEpic = string.find(text, "🟣激レア", 1, true) ~= nil
+	if isLegend or isSuper then
+		announceLabel.BackgroundColor3 = Color3.fromRGB(255, 205, 60)
+		announceLabel.BackgroundTransparency = 0.05
+		announceLabel.TextColor3 = Color3.fromRGB(90, 50, 0)
+	elseif isEpic then
+		announceLabel.BackgroundColor3 = Color3.fromRGB(130, 70, 200)
+		announceLabel.BackgroundTransparency = 0.08
+		announceLabel.TextColor3 = Color3.fromRGB(255, 240, 255)
+	else
+		announceLabel.BackgroundColor3 = Color3.fromRGB(40, 40, 70)
+		announceLabel.BackgroundTransparency = 0.15
+		announceLabel.TextColor3 = Color3.fromRGB(255, 245, 180)
+	end
+	announceLabel.TextSize = lineCount >= 3 and 18 or 24
+	announceLabel.Size = UDim2.new(0.8, -76, 0,
+		lineCount >= 3 and 118 or (lineCount == 2 and 92 or 54))
 	announceLabel.Visible = true
-	task.delay(3.5, function()
-		if announceToken == token then
-			announceLabel.Visible = false
-		end
-	end)
+	task.delay(lineCount >= 3 and 8 or (lineCount == 2 and 6 or 3.5),
+		function()
+			if announceToken == token then
+				announceLabel.Visible = false
+			end
+		end)
 end
 announceRemote.OnClientEvent:Connect(showAnnounce)
 
 -- パネル（組み合わせ台・図鑑・お店の共通の枠）
 -- スマホ横画面（高さ約360px）でも下部のボタンまで収まるよう、
--- 画面の92%を中央に置き、最小高さは小さくする。
+-- 高さは画面の92%を中央に置き、最小高さは小さくする。
+-- 横は画面右側のアイコン列（幅56＋右余白12）の分を予約し、
+-- 残りの領域の中央に置く。中心を左へ38pxずらし、幅は画面幅-92px
+-- （左余白8px、アイコン列との間隔16px）にして、パネルの右端が
+-- お店・図鑑などのアイコンと重ならないようにする。
 -- 中身は下端基準（1, -○○）で配置しているので、パネルが縮んでも
 -- 「ためす！」ボタンや選択中・結果表示は常に見える。
 -- 文字スロット一覧は残りの高さに合わせて縮み、スクロールで見る。
+local allPanels = {}
 local function makePanel(title)
 	local panel = Instance.new("Frame")
 	panel.AnchorPoint = Vector2.new(0.5, 0.5)
-	panel.Size = UDim2.new(0.92, 0, 0.92, 0)
-	panel.Position = UDim2.new(0.5, 0, 0.5, 0)
+	panel.Size = UDim2.new(1, -92, 0.92, 0)
+	panel.Position = UDim2.new(0.5, -38, 0.5, 0)
 	panel.BackgroundColor3 = Color3.fromRGB(255, 250, 235)
 	panel.Visible = false
 	panel.Parent = gui
+	table.insert(allPanels, panel)
+	-- ウインドウが開いたら、重なる画面上ボタンを隠す（後で定義）
+	panel:GetPropertyChangedSignal("Visible"):Connect(function()
+		if updatePanelHudVisibility then
+			updatePanelHudVisibility()
+		end
+	end)
 	addCorner(panel, 16)
 	local constraint = Instance.new("UISizeConstraint")
 	constraint.MaxSize = Vector2.new(780, 640)
-	constraint.MinSize = Vector2.new(260, 240)
+	constraint.MinSize = Vector2.new(220, 240)
 	constraint.Parent = panel
 
 	local titleLabel = Instance.new("TextLabel")
@@ -227,12 +341,47 @@ benchInfo.Font = Enum.Font.SourceSansBold
 benchInfo.TextSize = 19
 benchInfo.TextXAlignment = Enum.TextXAlignment.Left
 benchInfo.TextColor3 = Color3.fromRGB(80, 60, 110)
-benchInfo.Text = "2〜4個ためす／2個合体／1個売る・捨てる・あげる・こうかん"
+benchInfo.Text = "ためす／合体／並べる／分解／🔄対変換／売る・あげる"
 benchInfo.Parent = benchPanel
 
+-- 集めた文字のタブ: 全部（金額の高い順）とエリアごと。
+-- タブを切り替えても選んだ文字はそのまま（違うエリア同士も組み合わせられる）。
+local BENCH_AREA_NAMES = { "全部", "ひらがな", "1年生", "2年生", "3年生",
+	"4年生", "5年生", "6年生", "最果て", "ABC", "ABC奥" }
+local benchTab = 0 -- 0=全部、1〜8=エリア
+local benchTabButtons = {}
+local lastBenchState = nil
+local renderBench -- 後で定義
+local benchTabRow = Instance.new("Frame")
+benchTabRow.Size = UDim2.new(1, -32, 0, 34)
+benchTabRow.Position = UDim2.new(0, 16, 0, 74)
+benchTabRow.BackgroundTransparency = 1
+benchTabRow.Parent = benchPanel
+for tabIndex = 0, 10 do
+	local tabButton = Instance.new("TextButton")
+	tabButton.Size = UDim2.new(1 / 11, -4, 1, 0)
+	tabButton.Position = UDim2.new(tabIndex / 11, 2, 0, 0)
+	tabButton.BackgroundColor3 = Color3.fromRGB(190, 175, 220)
+	tabButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+	tabButton.Font = Enum.Font.SourceSansBold
+	tabButton.TextSize = 15
+	tabButton.TextWrapped = true
+	tabButton.Text = BENCH_AREA_NAMES[tabIndex + 1]
+	tabButton.Parent = benchTabRow
+	addCorner(tabButton, 8)
+	benchTabButtons[tabIndex] = tabButton
+	local chosenTab = tabIndex
+	tabButton.MouseButton1Click:Connect(function()
+		benchTab = chosenTab
+		if renderBench and lastBenchState then
+			renderBench(lastBenchState, true) -- 選択は保持したまま切り替える
+		end
+	end)
+end
+
 local slotFrame = Instance.new("ScrollingFrame")
-slotFrame.Size = UDim2.new(1, -32, 1, -224)
-slotFrame.Position = UDim2.new(0, 16, 0, 74)
+slotFrame.Size = UDim2.new(1, -32, 1, -262)
+slotFrame.Position = UDim2.new(0, 16, 0, 112)
 slotFrame.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
 slotFrame.BorderSizePixel = 0
 slotFrame.Parent = benchPanel
@@ -251,6 +400,7 @@ selectedLabel.Font = Enum.Font.SourceSansBold
 selectedLabel.TextSize = 24
 selectedLabel.TextColor3 = Color3.fromRGB(60, 40, 90)
 selectedLabel.Text = "選んだ文字：なし"
+selectedLabel.TextWrapped = true
 selectedLabel.Parent = benchPanel
 
 local resultLabel = Instance.new("TextLabel")
@@ -268,7 +418,15 @@ local selected = {} -- 選んだスロット番号（順番つき）
 local slotButtons = {} -- [スロット番号] = ボタン
 local slotChars = {} -- [スロット番号] = 文字
 local slotSellPrices = {} -- [スロット番号] = 売値
+local slotIsWord = {} -- [スロット番号] = 壊せる言葉かどうか
+local slotDecomposeInfo = {} -- [スロット番号] = 分解情報（合成した言葉だけ。必要なスパナ等）
+local slotGilded = {} -- [スロット番号] = 金文字かどうか
+local slotPairEn = {} -- [スロット番号] = 対の英語（対変換できる日本語だけ）
+local gildTabletMode = false -- 次に押した石板を金色にする
+local pendingBreakTablet = nil -- 石板を壊す確認待ちのID
+local pendingBreakSlot = nil -- 分解の確認待ちのスロット番号
 local pendingAction = nil -- 売る・捨てるの確認待ち { index, mode }
+local pendingPairConvert = nil -- 対変換の確認待ちのスロット番号
 
 local function refreshSelection()
 	if #selected == 0 then
@@ -278,7 +436,12 @@ local function refreshSelection()
 		for _, index in ipairs(selected) do
 			table.insert(names, slotChars[index] or "?")
 		end
-		selectedLabel.Text = "選んだ文字：" .. table.concat(names, " ＋ ")
+		selectedLabel.Text = "「" .. table.concat(names, "") .. "」（" .. #selected .. "個）"
+		-- 対変換できる日本語を1個選んだら、対の英語を見せる
+		if #selected == 1 and slotPairEn[selected[1]] then
+			selectedLabel.Text = selectedLabel.Text .. "　🔄「"
+				.. slotPairEn[selected[1]] .. "」にできるよ"
+		end
 	end
 	for index, button in pairs(slotButtons) do
 		local order = nil
@@ -292,39 +455,95 @@ local function refreshSelection()
 			button.BackgroundColor3 = Color3.fromRGB(255, 160, 60)
 			button.Text = order .. "番目 " .. (button:GetAttribute("BaseText") or "?")
 		else
-			button.BackgroundColor3 = Color3.fromRGB(150, 120, 220)
+			button.BackgroundColor3 = slotGilded[index]
+				and Color3.fromRGB(230, 180, 60)
+				or Color3.fromRGB(150, 120, 220)
 			button.Text = button:GetAttribute("BaseText") or "?"
 		end
 	end
 end
 
-local function refreshBench()
-	local ok, state = pcall(function()
-		return getBaseStateRemote:InvokeServer()
-	end)
-	if not ok or not state then
-		resultLabel.Text = "読み込みに失敗しちゃった。もう一度開いてね"
-		return
-	end
-	benchInfo.Text = "2〜4個ためす／2個合体／1個売る・捨てる・あげる・こうかん　図鑑 "
+function renderBench(state, keepSelection)
+	lastBenchState = state
+	benchInfo.Text = "ためす／合体／並べる／分解／🔄対変換／売る・あげる　図鑑 "
 		.. state.discoveredCount .. "/" .. state.totalCombos
+		.. (state.atBench
+			and "　🧪台の前：発見ボーナス2倍・大きい文字が出やすい！"
+			or "　（実物の台の前だと発見ボーナス2倍）")
 	for _, child in ipairs(slotFrame:GetChildren()) do
 		if child:IsA("TextButton") then
 			child:Destroy()
 		end
 	end
 	slotButtons = {}
-	slotChars = {}
-	slotSellPrices = {}
-	selected = {}
-	pendingAction = nil
-	if #state.slots == 0 then
+	if not keepSelection then
+		slotChars = {}
+		slotSellPrices = {}
+		slotIsWord = {}
+		slotDecomposeInfo = {}
+		pendingBreakSlot = nil
+		slotGilded = {}
+		slotPairEn = {}
+		pendingPairConvert = nil
+		selected = {}
+		pendingAction = nil
+	end
+	-- タブの色と個数（全部＋エリアごと）
+	local tabCounts = { [0] = #state.slots + #(state.tablets or {}) }
+	for _, slot in ipairs(state.slots) do
+		local zone = slot.zoneIndex or 0
+		tabCounts[zone] = (tabCounts[zone] or 0) + 1
+	end
+	for _, tablet in ipairs(state.tablets or {}) do
+		local zone = tablet.zoneIndex or 0
+		tabCounts[zone] = (tabCounts[zone] or 0) + 1
+	end
+	for tabIndex = 0, 10 do
+		local tabButton = benchTabButtons[tabIndex]
+		tabButton.Text = BENCH_AREA_NAMES[tabIndex + 1]
+			.. "\n" .. (tabCounts[tabIndex] or 0) .. "個"
+		tabButton.BackgroundColor3 = tabIndex == benchTab
+			and Color3.fromRGB(240, 160, 60)
+			or Color3.fromRGB(190, 175, 220)
+	end
+	if #state.slots == 0 and #(state.tablets or {}) == 0 then
 		resultLabel.Text = "まだ文字がないよ。卵を盗んで集めよう！"
 	else
 		resultLabel.Text = ""
 	end
+	-- 集めた文字と石板を混ぜて、もらえる金額の高い順に並べる。
+	-- エリアタブではそのエリアで取れる文字だけ出す。
+	local benchEntries = {}
 	for _, slot in ipairs(state.slots) do
+		if benchTab == 0 or (slot.zoneIndex or 0) == benchTab then
+			table.insert(benchEntries,
+				{ slot = slot, income = slot.income or 0,
+					name = slot.char or "" })
+		end
+	end
+	for _, tablet in ipairs(state.tablets or {}) do
+		if benchTab == 0 or (tablet.zoneIndex or 0) == benchTab then
+			table.insert(benchEntries,
+				{ tablet = tablet, income = tablet.income or 0,
+					name = tablet.text or "" })
+		end
+	end
+	table.sort(benchEntries, function(a, b)
+		if a.income ~= b.income then
+			return a.income > b.income
+		end
+		return a.name < b.name
+	end)
+	if #benchEntries == 0
+		and (#state.slots + #(state.tablets or {})) > 0 then
+		resultLabel.Text = BENCH_AREA_NAMES[benchTab + 1]
+			.. "エリアの文字はまだないよ"
+	end
+	for entryIndex, entry in ipairs(benchEntries) do
+	if entry.slot then
+		local slot = entry.slot
 		local button = Instance.new("TextButton")
+		button.LayoutOrder = entryIndex
 		button.BackgroundColor3 = slot.hatched
 			and Color3.fromRGB(150, 120, 220)
 			or Color3.fromRGB(180, 180, 180)
@@ -336,7 +555,7 @@ local function refreshBench()
 		local baseText = slot.char
 			.. (slot.sizeName and slot.sizeName ~= "ふつう"
 				and ("（" .. slot.sizeName .. "）") or "")
-			.. "\n💰" .. slot.income .. "/秒"
+			.. "\n💰" .. formatMoney(slot.income) .. "/秒"
 		button.Text = baseText
 		button:SetAttribute("BaseText", baseText)
 		button.Parent = slotFrame
@@ -344,6 +563,10 @@ local function refreshBench()
 		slotButtons[slot.index] = button
 		slotChars[slot.index] = slot.char
 		slotSellPrices[slot.index] = slot.sellPrice or 0
+		slotIsWord[slot.index] = slot.isWord == true
+		slotDecomposeInfo[slot.index] = slot.decompose
+		slotGilded[slot.index] = slot.gilded == true
+		slotPairEn[slot.index] = slot.pairEn
 		if slot.hatched then
 			button.MouseButton1Click:Connect(function()
 				if wasDragged(button) then
@@ -358,24 +581,104 @@ local function refreshBench()
 					end
 				end
 				pendingAction = nil
-				if #selected >= 4 then
-					resultLabel.Text = "選べるのは4個までだよ"
+				pendingPairConvert = nil
+				if #selected >= 64 then
+					resultLabel.Text = "並べられるのは64文字までだよ"
 					return
 				end
 				table.insert(selected, slot.index)
 				refreshSelection()
 			end)
 		end
+	else
+		-- 石板も一覧に出す。2回押すと壊れて文字が戻ってくる
+		local tablet = entry.tablet
+		local button = Instance.new("TextButton")
+		button.LayoutOrder = entryIndex
+		button.BackgroundColor3 = tablet.gilded
+			and Color3.fromRGB(255, 205, 70)
+			or (tablet.gold and Color3.fromRGB(220, 170, 50)
+				or Color3.fromRGB(130, 130, 140))
+		button.TextColor3 = Color3.fromRGB(255, 255, 255)
+		button.Font = Enum.Font.SourceSansBold
+		button.TextSize = 16
+		button.TextWrapped = true
+		button.Text = "🪨" .. tablet.text .. "\n💰"
+			.. formatMoney(tablet.income) .. "/秒"
+		button.Parent = slotFrame
+		addCorner(button, 12)
+		makeDragScrollable(button, slotFrame)
+		button.MouseButton1Click:Connect(function()
+			if wasDragged(button) then
+				return
+			end
+			if gildTabletMode then
+				gildTabletMode = false
+				local ok, result = pcall(function()
+					return gildCharRemote:InvokeServer("tablet", tablet.id)
+				end)
+				local message = ok and result and result.message
+					or "通信に失敗しちゃった。もう一度ためしてね"
+				if ok and result and result.itemCounts
+					and refreshItemBar then
+					refreshItemBar(result.itemCounts)
+				end
+				refreshBench()
+				resultLabel.Text = message
+				return
+			end
+			if pendingBreakTablet ~= tablet.id then
+				local info = tablet.decompose
+				if info and not info.wrenchOwned then
+					-- スパナを持っていないと分解できない
+					resultLabel.Text = "🔧 石板「" .. tablet.text
+						.. "」の分解には「" .. info.wrenchName
+						.. "」が必要だよ。お店で💰"
+						.. formatMoney(info.wrenchPrice)
+						.. "円で買えるよ（2回使える）"
+					return
+				end
+				pendingBreakTablet = tablet.id
+				resultLabel.Text = (info and "🧩 石板「"
+						or "🔨 石板「") .. tablet.text
+					.. "」を" .. (info
+						and ("🔧" .. info.wrenchName .. "（残り"
+							.. (info.wrenchUses or 0) .. "回）で分解する？")
+						or "壊す？")
+					.. "もう一度押してね（文字は戻るよ）"
+				return
+			end
+			pendingBreakTablet = nil
+			local ok, result = pcall(function()
+				return breakWordRemote:InvokeServer("tablet", tablet.id)
+			end)
+			local message = ok and result and result.message
+				or "通信に失敗しちゃった。もう一度ためしてね"
+			refreshBench()
+			resultLabel.Text = message
+		end)
+	end
 	end
 	refreshSelection()
 end
 
-local tryButton = makeButton(benchPanel, UDim2.new(0.30, 0, 0, 40),
+local function refreshBench()
+	local ok, state = pcall(function()
+		return getBaseStateRemote:InvokeServer()
+	end)
+	if not ok or not state then
+		resultLabel.Text = "読み込みに失敗しちゃった。もう一度開いてね"
+		return
+	end
+	renderBench(state, false)
+end
+
+local tryButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
 	UDim2.new(0.03, 0, 1, -84), "🧪 ためす！",
 	Color3.fromRGB(90, 180, 90))
 tryButton.MouseButton1Click:Connect(function()
 	if #selected < 2 then
-		resultLabel.Text = "文字を2個以上選んでね"
+		resultLabel.Text = "ためす文字を2個以上選んでね"
 		return
 	end
 	local ok, result = pcall(function()
@@ -385,17 +688,45 @@ tryButton.MouseButton1Click:Connect(function()
 		resultLabel.Text = "通信に失敗しちゃった。もう一度ためしてね"
 		return
 	end
+	if playSfx then
+		playSfx(result.success and "combine" or "fail")
+	end
 	local message = result.message
 	refreshBench()
 	resultLabel.Text = message
 end)
 
-local fuseButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 40),
-	UDim2.new(0.35, 0, 1, -84), "✨ 合体",
+
+-- 並べる: 順番そのまま言葉・石板になる（上限64文字）
+local wordButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
+	UDim2.new(0.27, 0, 1, -84), "🪨 並べる",
+	Color3.fromRGB(110, 130, 160))
+wordButton.MouseButton1Click:Connect(function()
+	if #selected < 1 then
+		resultLabel.Text = "文字を並べてね"
+		return
+	end
+	local ok, result = pcall(function()
+		return makeWordRemote:InvokeServer(selected)
+	end)
+	if not ok or not result then
+		resultLabel.Text = "通信に失敗しちゃった。もう一度ためしてね"
+		return
+	end
+	if playSfx and result.success then
+		playSfx("combine")
+	end
+	local message = result.message
+	refreshBench()
+	resultLabel.Text = message
+end)
+
+local fuseButton = makeButton(benchPanel, UDim2.new(0.18, 0, 0, 40),
+	UDim2.new(0.51, 0, 1, -84), "✨ 合体",
 	Color3.fromRGB(200, 120, 220))
 fuseButton.MouseButton1Click:Connect(function()
-	if #selected ~= 2 then
-		resultLabel.Text = "合体させる文字を2個選んでね"
+	if #selected < 2 then
+		resultLabel.Text = "合体させる文字を2個以上選んでね"
 		return
 	end
 	local ok, result = pcall(function()
@@ -404,6 +735,9 @@ fuseButton.MouseButton1Click:Connect(function()
 	if not ok or not result then
 		resultLabel.Text = "通信に失敗しちゃった。もう一度ためしてね"
 		return
+	end
+	if playSfx then
+		playSfx(result.success and "combine" or "fail")
 	end
 	local message = result.message
 	refreshBench()
@@ -423,7 +757,7 @@ local function sellOrDiscard(mode)
 		pendingAction = { index = index, mode = mode }
 		if mode == "sell" then
 			resultLabel.Text = "「" .. (slotChars[index] or "?") .. "」を💰"
-				.. (slotSellPrices[index] or 0)
+				.. formatMoney(slotSellPrices[index] or 0)
 				.. "円で売る？もう一度「売る」を押してね"
 		else
 			resultLabel.Text = "「" .. (slotChars[index] or "?")
@@ -444,28 +778,101 @@ local function sellOrDiscard(mode)
 	resultLabel.Text = message
 end
 
-local sellButton = makeButton(benchPanel, UDim2.new(0.20, 0, 0, 40),
-	UDim2.new(0.57, 0, 1, -84), "💰 売る",
+local sellButton = makeButton(benchPanel, UDim2.new(0.13, 0, 0, 40),
+	UDim2.new(0.71, 0, 1, -84), "💰 売る",
 	Color3.fromRGB(230, 160, 60))
 sellButton.MouseButton1Click:Connect(function()
 	sellOrDiscard("sell")
 end)
 
-local discardButton = makeButton(benchPanel, UDim2.new(0.18, 0, 0, 40),
-	UDim2.new(0.79, 0, 1, -84), "捨てる",
+local discardButton = makeButton(benchPanel, UDim2.new(0.12, 0, 0, 40),
+	UDim2.new(0.86, 0, 1, -84), "捨てる",
 	Color3.fromRGB(170, 120, 120))
 discardButton.MouseButton1Click:Connect(function()
 	sellOrDiscard("discard")
 end)
 
-local clearButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
-	UDim2.new(0.03, 0, 1, -42), "選びなおす",
+local clearButton = makeButton(benchPanel, UDim2.new(0.13, 0, 0, 40),
+	UDim2.new(0.02, 0, 1, -42), "選びなおす",
 	Color3.fromRGB(160, 160, 170))
 clearButton.MouseButton1Click:Connect(function()
 	selected = {}
 	pendingAction = nil
 	resultLabel.Text = ""
 	refreshSelection()
+end)
+
+
+local undoButton = makeButton(benchPanel, UDim2.new(0.11, 0, 0, 40),
+	UDim2.new(0.16, 0, 1, -42), "↩ 戻す",
+	Color3.fromRGB(160, 160, 170))
+undoButton.MouseButton1Click:Connect(function()
+	table.remove(selected) -- 最後に選んだ1個を戻す
+	pendingAction = nil
+	refreshSelection()
+end)
+
+local breakButton = makeButton(benchPanel, UDim2.new(0.11, 0, 0, 40),
+	UDim2.new(0.28, 0, 1, -42), "🧩 分解",
+	Color3.fromRGB(150, 120, 90))
+breakButton.MouseButton1Click:Connect(function()
+	if #selected ~= 1 or not slotIsWord[selected[1]] then
+		resultLabel.Text = "分解できる言葉を1個選んでね（石板は一覧で2回押し）"
+		return
+	end
+	local index = selected[1]
+	local info = slotDecomposeInfo[index]
+	if info and not info.wrenchOwned then
+		-- スパナを持っていないと分解できない
+		resultLabel.Text = "🔧 「" .. (slotChars[index] or "?")
+			.. "」の分解には「" .. info.wrenchName
+			.. "」が必要だよ。お店で💰"
+			.. formatMoney(info.wrenchPrice)
+			.. "円で買えるよ（2回使える）"
+		return
+	end
+	if info and pendingBreakSlot ~= index then
+		-- 合成した文字の分解は、使うスパナを見せて確認する
+		pendingBreakSlot = index
+		resultLabel.Text = "🧩 「" .. (slotChars[index] or "?")
+			.. "」を🔧" .. info.wrenchName .. "（残り"
+			.. (info.wrenchUses or 0) .. "回）"
+			.. "で分解する？もう一度「分解」を押してね（材料が戻るよ）"
+		return
+	end
+	pendingBreakSlot = nil
+	local ok, result = pcall(function()
+		return breakWordRemote:InvokeServer("slot", index)
+	end)
+	local message = ok and result and result.message
+		or "通信に失敗しちゃった。もう一度ためしてね"
+	refreshBench()
+	resultLabel.Text = message
+end)
+
+-- 金文字化: 文字を1個選んで押す。選んでいなければ石板モードになる
+local gildButton = makeButton(benchPanel, UDim2.new(0.13, 0, 0, 40),
+	UDim2.new(0.40, 0, 1, -42), "✨ 金文字",
+	Color3.fromRGB(220, 170, 50))
+gildButton.TextSize = 19
+gildButton.MouseButton1Click:Connect(function()
+	if #selected == 1 then
+		gildTabletMode = false
+		local ok, result = pcall(function()
+			return gildCharRemote:InvokeServer("slot", selected[1])
+		end)
+		local message = ok and result and result.message
+			or "通信に失敗しちゃった。もう一度ためしてね"
+		if ok and result and result.itemCounts and refreshItemBar then
+			refreshItemBar(result.itemCounts)
+		end
+		refreshBench()
+		resultLabel.Text = message
+	else
+		gildTabletMode = true
+		resultLabel.Text = "✨ 金色にする石板を押してね"
+			.. "（文字は1個選んでから「金文字」）"
+	end
 end)
 
 local function openBench()
@@ -479,7 +886,7 @@ openBenchRemote.OnClientEvent:Connect(openBench)
 task.spawn(function()
 	while true do
 		task.wait(2)
-		if benchPanel.Visible and #selected == 0 then
+		if benchPanel.Visible and #selected == 0 and not pendingBreakTablet then
 			refreshBench()
 		end
 	end
@@ -564,29 +971,73 @@ local function openPicker(mode)
 	pickerPanel.Visible = true
 end
 
-local giftButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
-	UDim2.new(0.27, 0, 1, -42), "🎁 あげる",
+local giftButton = makeButton(benchPanel, UDim2.new(0.13, 0, 0, 40),
+	UDim2.new(0.54, 0, 1, -42), "🎁 あげる",
 	Color3.fromRGB(240, 130, 170))
 giftButton.MouseButton1Click:Connect(function()
 	openPicker("gift")
 end)
 
-local tradeButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
-	UDim2.new(0.51, 0, 1, -42), "🔁 こうかん",
+local tradeButton = makeButton(benchPanel, UDim2.new(0.15, 0, 0, 40),
+	UDim2.new(0.68, 0, 1, -42), "🔁 こうかん",
 	Color3.fromRGB(80, 180, 200))
 tradeButton.MouseButton1Click:Connect(function()
 	openPicker("trade")
 end)
 
+-- 対変換: 日本語を1個使って対の英語を作る（誤操作防止に2回押し）
+local pairButton = makeButton(benchPanel, UDim2.new(0.14, 0, 0, 40),
+	UDim2.new(0.84, 0, 1, -42), "🔄 対変換",
+	Color3.fromRGB(90, 170, 150))
+pairButton.MouseButton1Click:Connect(function()
+	if #selected ~= 1 or not slotPairEn[selected[1]] then
+		resultLabel.Text = "対変換できる日本語を1個選んでね（海→SEAみたいな対）"
+		return
+	end
+	local index = selected[1]
+	if pendingPairConvert ~= index then
+		pendingPairConvert = index
+		resultLabel.Text = "🔄 「" .. (slotChars[index] or "?")
+			.. "」を使って「" .. slotPairEn[index]
+			.. "」にする？もう一度「対変換」を押してね"
+		return
+	end
+	pendingPairConvert = nil
+	local ok, result = pcall(function()
+		return convertPairRemote:InvokeServer(index)
+	end)
+	if not ok or not result then
+		resultLabel.Text = "通信に失敗しちゃった。もう一度ためしてね"
+		return
+	end
+	if playSfx and result.success then
+		playSfx("combine")
+	end
+	local message = result.message
+	refreshBench()
+	resultLabel.Text = message
+end)
+
 -- 申し込みポップアップ
 local offerPanel, offerTitle = makePanel("📨 申し込み")
-offerPanel.Size = UDim2.new(0.86, 0, 0.86, 0)
+-- 他のパネルと同じく右のアイコン列を避け、少し小さめにする
+offerPanel.Size = UDim2.new(1, -140, 0.86, 0)
 local offerConstraint = offerPanel:FindFirstChildOfClass("UISizeConstraint")
 if offerConstraint then
 	offerConstraint.MaxSize = Vector2.new(600, 480)
-	offerConstraint.MinSize = Vector2.new(280, 260)
+	offerConstraint.MinSize = Vector2.new(220, 260)
 end
 offerPanel.ZIndex = 10
+-- 子要素もパネルより前に出す（ZIndexが小さいと白い枠だけ見える）
+local function front(instance, z)
+	instance.ZIndex = z or 11
+	return instance
+end
+for _, child in ipairs(offerPanel:GetChildren()) do
+	if child:IsA("GuiObject") then
+		front(child)
+	end
+end
 
 local offerText = Instance.new("TextLabel")
 offerText.Size = UDim2.new(1, -32, 0, 64)
@@ -596,6 +1047,7 @@ offerText.Font = Enum.Font.SourceSansBold
 offerText.TextSize = 24
 offerText.TextWrapped = true
 offerText.TextColor3 = Color3.fromRGB(60, 40, 90)
+offerText.ZIndex = 11
 offerText.Parent = offerPanel
 
 local offerList = Instance.new("ScrollingFrame")
@@ -603,6 +1055,7 @@ offerList.Size = UDim2.new(1, -32, 1, -212)
 offerList.Position = UDim2.new(0, 16, 0, 126)
 offerList.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
 offerList.BorderSizePixel = 0
+offerList.ZIndex = 11
 offerList.Parent = offerPanel
 addCorner(offerList, 12)
 local offerLayout = Instance.new("UIGridLayout")
@@ -619,6 +1072,7 @@ offerResult.Font = Enum.Font.SourceSansBold
 offerResult.TextSize = 20
 offerResult.TextWrapped = true
 offerResult.TextColor3 = Color3.fromRGB(180, 90, 20)
+offerResult.ZIndex = 11
 offerResult.Parent = offerPanel
 
 local currentOffer = nil
@@ -665,6 +1119,7 @@ end
 local acceptButton = makeButton(offerPanel, UDim2.new(0.46, 0, 0, 46),
 	UDim2.new(0.03, 0, 1, -54), "✅ 承諾",
 	Color3.fromRGB(90, 180, 90))
+acceptButton.ZIndex = 12
 acceptButton.MouseButton1Click:Connect(function()
 	respondOffer(true)
 end)
@@ -672,6 +1127,7 @@ end)
 local declineButton = makeButton(offerPanel, UDim2.new(0.46, 0, 0, 46),
 	UDim2.new(0.51, 0, 1, -54), "断る",
 	Color3.fromRGB(200, 110, 110))
+declineButton.ZIndex = 12
 declineButton.MouseButton1Click:Connect(function()
 	respondOffer(false)
 end)
@@ -685,6 +1141,7 @@ tradeOfferRemote.OnClientEvent:Connect(function(offer)
 		return
 	end
 	currentOffer = offer
+	offerPanel.Visible = true
 	offerReturnIndex = nil
 	offerButtons = {}
 	offerResult.Text = ""
@@ -710,7 +1167,14 @@ tradeOfferRemote.OnClientEvent:Connect(function(offer)
 			return getBaseStateRemote:InvokeServer()
 		end)
 		if ok and state then
+			local offerSlots = {}
 			for _, slot in ipairs(state.slots) do
+				table.insert(offerSlots, slot)
+			end
+			table.sort(offerSlots, function(a, b)
+				return (a.income or 0) > (b.income or 0)
+			end)
+			for offerIndex, slot in ipairs(offerSlots) do
 				if slot.hatched then
 					local button = Instance.new("TextButton")
 					button.BackgroundColor3 = Color3.fromRGB(150, 120, 220)
@@ -721,7 +1185,9 @@ tradeOfferRemote.OnClientEvent:Connect(function(offer)
 					button.Text = slot.char
 						.. (slot.sizeName and slot.sizeName ~= "ふつう"
 							and ("（" .. slot.sizeName .. "）") or "")
-						.. "\n💰" .. slot.income .. "/秒"
+						.. "\n💰" .. formatMoney(slot.income) .. "/秒"
+					button.ZIndex = 12
+					button.LayoutOrder = offerIndex
 					button.Parent = offerList
 					addCorner(button, 12)
 					makeDragScrollable(button, offerList)
@@ -769,6 +1235,14 @@ setupScroll(zukanList, zukanLayout)
 
 local KIND_NAMES = {
 	"漢字合体", "ひらがな読み", "言葉づくり", "ひみつの組み合わせ",
+	"四字熟語", "ことわざ", "🚉 駅名", "📅 和暦", "🏯 徳川将軍",
+	"⭐ 星座", "🗾 都道府県", "🐭 干支", "🪐 惑星", "🍣 寿司ネタ",
+	"🦖 恐竜", "🌈 虹の色", "🎵 音階", "🏔️ 日本の山", "🐟 魚へん",
+	"🌲 木へん", "🏛️ 県庁所在地", "🐟 魚", "🦁 動物", "🌍 国名",
+	"⚽ スポーツ", "👨‍👩‍👧 名字", "🔍 難読名字",
+	"👦 男の子の名前", "👧 女の子の名前", "🔤 中学1年", "🔤 中学2年", "🔤 中学3年",
+	"🎓 英検4級", "🎓 英検3級", "🎓 英検2級", "👑 英検1級",
+	"🔤 基本単語", "📚 英熟語", "⚗️ 元素記号", "🔄 日本語⇄英語",
 }
 
 local function refreshZukan()
@@ -827,6 +1301,13 @@ local function refreshZukan()
 			row.Text = "　" .. table.concat(entry.materials, "＋")
 				.. " ＝ 「" .. entry.result .. "」（" .. entry.reading
 				.. "）💰" .. entry.income .. "/秒"
+			if entry.desc then
+				-- 解説は小さめの2行目に
+				row.RichText = true
+				row.Size = UDim2.new(1, -12, 0, 68)
+				row.Text = row.Text .. '\n　<font size="15" color="#7a6a9a">💡 '
+					.. entry.desc .. "</font>"
+			end
 		else
 			row.Text = "　？？？　ヒント：" .. entry.hint
 		end
@@ -842,8 +1323,8 @@ local function openZukan()
 end
 
 -- 組み合わせ台パネルから図鑑を開くボタン
-local benchZukanButton = makeButton(benchPanel, UDim2.new(0.22, 0, 0, 40),
-	UDim2.new(0.75, 0, 1, -42), "📖 図鑑",
+local benchZukanButton = makeButton(benchPanel, UDim2.new(0.14, 0, 0, 40),
+	UDim2.new(0.84, 0, 1, -42), "📖 図鑑",
 	Color3.fromRGB(90, 140, 220))
 benchZukanButton.MouseButton1Click:Connect(openZukan)
 
@@ -861,7 +1342,7 @@ shopMoneyLabel.Text = ""
 shopMoneyLabel.Parent = shopPanel
 
 local shopList = Instance.new("ScrollingFrame")
-shopList.Size = UDim2.new(1, -32, 1, -164)
+shopList.Size = UDim2.new(1, -32, 1, -212)
 shopList.Position = UDim2.new(0, 16, 0, 100)
 shopList.BackgroundTransparency = 1
 shopList.BorderSizePixel = 0
@@ -873,8 +1354,8 @@ setupScroll(shopList, shopLayout)
 
 local shopRows = {} -- [kind] = { label, button }
 local shopMessage = Instance.new("TextLabel")
-shopMessage.Size = UDim2.new(1, -32, 0, 44)
-shopMessage.Position = UDim2.new(0, 16, 1, -56)
+shopMessage.Size = UDim2.new(1, -32, 0, 36)
+shopMessage.Position = UDim2.new(0, 16, 1, -100)
 shopMessage.BackgroundTransparency = 1
 shopMessage.Font = Enum.Font.SourceSansBold
 shopMessage.TextSize = 21
@@ -899,7 +1380,13 @@ local function refreshShop(state)
 		end
 		state = fetched
 	end
-	shopMoneyLabel.Text = "💰 もっているお金：" .. state.money .. "円"
+	shopMoneyLabel.Text = "💰 もっているお金："
+		.. formatMoney(state.money) .. "円"
+		.. (state.atShop and "　🏪 お店価格 2割引！"
+			or "　（実物のお店に行くと2割引）")
+	if state.itemCounts and refreshItemBar then
+		refreshItemBar(state.itemCounts)
+	end
 	for rowIndex, item in ipairs(state.items) do
 		local row = shopRows[item.kind]
 		if not row then
@@ -935,16 +1422,33 @@ local function refreshShop(state)
 				shopMessage.Text = result.message
 				refreshShop(result.state)
 			end)
-			row = { label = label, button = button, index = rowIndex }
+			row = { label = label, button = button, frame = rowFrame,
+				index = rowIndex }
 			shopRows[item.kind] = row
 		end
 		row.label.Text = "　" .. item.icon .. " " .. item.name
 			.. "（" .. item.levelText .. "）\n　" .. item.desc
-		if item.maxed then
+			.. (item.detail and ("\n" .. item.detail) or "")
+		-- ガチャの景品一覧は行を高くして、スマホ横画面でも読める文字で出す
+		local rowHeight = item.detail and 252 or 76
+		row.frame.Size = UDim2.new(1, -16, 0, rowHeight)
+		row.label.Size = UDim2.new(1, -186, 0, rowHeight)
+		row.label.TextSize = item.detail and 16 or 21
+		row.button.Size = UDim2.new(0, 170, 0, rowHeight)
+		row.frame.LayoutOrder = rowIndex
+		if item.buttonText then
+			row.button.Text = item.buttonText
+			row.button.BackgroundColor3 = item.locked
+				and Color3.fromRGB(170, 170, 180)
+				or Color3.fromRGB(90, 180, 90)
+		elseif item.maxed then
 			row.button.Text = "最大まで\nアップ済み"
 			row.button.BackgroundColor3 = Color3.fromRGB(170, 170, 180)
 		else
-			row.button.Text = "買う\n💰" .. item.price .. "円"
+			row.button.Text = "買う\n💰" .. formatMoney(item.price) .. "円"
+				.. (item.origPrice and item.origPrice > item.price
+					and "\n🏪2割引（通常" .. formatMoney(item.origPrice) .. "円）"
+					or "")
 			if state.money >= item.price then
 				row.button.BackgroundColor3 = Color3.fromRGB(90, 180, 90)
 			else
@@ -962,6 +1466,83 @@ local function openShop()
 end
 openShopRemote.OnClientEvent:Connect(openShop)
 
+-- ===== セーブを消して最初から（誤タップ防止に小さく・2段階確認）=====
+local resetButton = makeButton(shopPanel, UDim2.new(0, 150, 0, 36),
+	UDim2.new(1, -166, 1, -52), "🗑 最初から",
+	Color3.fromRGB(150, 140, 150))
+resetButton.TextSize = 17
+
+local resetPanel, resetTitle = makePanel("🗑 最初から？")
+resetPanel.Size = UDim2.new(0.86, 0, 0.7, 0)
+local resetConstraint = resetPanel:FindFirstChildOfClass("UISizeConstraint")
+if resetConstraint then
+	resetConstraint.MaxSize = Vector2.new(520, 340)
+	resetConstraint.MinSize = Vector2.new(280, 220)
+end
+resetPanel.ZIndex = 20
+for _, child in ipairs(resetPanel:GetChildren()) do
+	if child:IsA("GuiObject") then
+		child.ZIndex = 21
+	end
+end
+local resetText = Instance.new("TextLabel")
+resetText.Size = UDim2.new(1, -32, 1, -150)
+resetText.Position = UDim2.new(0, 16, 0, 62)
+resetText.BackgroundTransparency = 1
+resetText.Font = Enum.Font.SourceSansBold
+resetText.TextSize = 22
+resetText.TextWrapped = true
+resetText.TextColor3 = Color3.fromRGB(60, 40, 90)
+resetText.ZIndex = 21
+resetText.Parent = resetPanel
+local resetStage = 0
+local resetDeleteButton = makeButton(resetPanel, UDim2.new(0.46, 0, 0, 48),
+	UDim2.new(0.03, 0, 1, -62), "消す",
+	Color3.fromRGB(200, 80, 80))
+resetDeleteButton.ZIndex = 22
+local resetCancelButton = makeButton(resetPanel, UDim2.new(0.46, 0, 0, 48),
+	UDim2.new(0.51, 0, 1, -62), "やめる",
+	Color3.fromRGB(120, 160, 120))
+resetCancelButton.ZIndex = 22
+local function closeReset()
+	resetStage = 0
+	resetPanel.Visible = false
+end
+resetButton.MouseButton1Click:Connect(function()
+	resetStage = 1
+	resetTitle.Text = "🗑 最初から？"
+	resetText.Text = "本当に最初から？\nお金・文字・図鑑・速さが全部消えるよ"
+	resetDeleteButton.Text = "消す"
+	resetPanel.Visible = true
+end)
+resetCancelButton.MouseButton1Click:Connect(closeReset)
+resetDeleteButton.MouseButton1Click:Connect(function()
+	if resetStage == 1 then
+		-- 2段階目: もう一度押さないと消えない
+		resetStage = 2
+		resetTitle.Text = "⚠ 本当に消す？"
+		resetText.Text = "もとに戻せないよ！\n本当に全部消して最初から始める？"
+		resetDeleteButton.Text = "本当に消す！"
+		return
+	end
+	if resetStage ~= 2 then
+		return
+	end
+	resetStage = 3 -- 連打防止
+	resetDeleteButton.Text = "消してる…"
+	local ok, result = pcall(function()
+		return resetSaveRemote:InvokeServer()
+	end)
+	closeReset()
+	if ok and result and result.success then
+		shopPanel.Visible = false
+		showAnnounce(result.message)
+	else
+		shopMessage.Text = (result and result.message)
+			or "通信に失敗しちゃった。もう一度ためしてね"
+	end
+end)
+
 -- ===== 合言葉の門の結界（開いた門は自分にだけ見えなくなる）=====
 local function hideGateBarrier(gateIndex)
 	local world = workspace:WaitForChild("MojiGame")
@@ -973,6 +1554,82 @@ local function hideGateBarrier(gateIndex)
 	end
 end
 openGateRemote.OnClientEvent:Connect(hideGateBarrier)
+-- リセットしたら門の結界を全部再表示する
+gateResetRemote.OnClientEvent:Connect(function()
+	local world = workspace:WaitForChild("MojiGame")
+	for _, child in ipairs(world:GetChildren()) do
+		if child.Name == "GateBarrier" then
+			child.LocalTransparencyModifier = 0
+		end
+	end
+end)
+-- ===== 石碑ヒント（文字は自分の画面にだけ出る）=====
+-- 石碑本体はサーバー製で全員に見えるが、文字はここで付けるので
+-- 他のプレイヤーには見えない。サーバーからは自分の合言葉の
+-- 言い換え1つだけが送られてくる。
+local stoneLabels = {}
+local stoneHintText = "…"
+local function refreshStoneLabels()
+	for _, label in ipairs(stoneLabels) do
+		label.Text = "『" .. stoneHintText .. "』"
+	end
+end
+local function attachStoneLabel(stone)
+	if stone.Name ~= "HintStone" or stone:FindFirstChild("StoneHintGui") then
+		return
+	end
+	-- 文字は石碑の板の表面に貼る（SurfaceGui）。
+	-- 以前はBillboardGuiで板の中心に出していたため、文字が板からはみ出し、
+	-- 一部が板に隠れて読めなかった（2026-12-28 達也の報告）。
+	-- 板は厚さ1.2・高さ6・幅5.4で、西面（門の手前側）が正面。
+	-- 帰り道でも読めるよう東面にも同じ文字を貼る。
+	for _, face in ipairs({ Enum.NormalId.Left, Enum.NormalId.Right }) do
+		local gui = Instance.new("SurfaceGui")
+		gui.Name = "StoneHintGui"
+		gui.Face = face
+		gui.PixelsPerStud = 50 -- 板の面は270x300ピクセル分
+		gui.MaxDistance = 28 -- 近づいたときだけ読める
+		gui.AlwaysOnTop = false
+		gui.Parent = stone
+		local label = Instance.new("TextLabel")
+		label.AnchorPoint = Vector2.new(0.5, 0.5)
+		label.Position = UDim2.new(0.5, 0, 0.5, 0)
+		label.Size = UDim2.new(0.92, 0, 0.92, 0) -- 板の範囲内に収める
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.SourceSansBold
+		label.TextScaled = true -- 長い文でも折り返して全部収まる
+		label.TextWrapped = true
+		label.TextColor3 = Color3.fromRGB(45, 42, 35)
+		label.TextStrokeColor3 = Color3.fromRGB(235, 230, 215)
+		label.TextStrokeTransparency = 0.35
+		label.Parent = gui
+		table.insert(stoneLabels, label)
+	end
+	refreshStoneLabels()
+end
+task.spawn(function()
+	local world = workspace:WaitForChild("MojiGame")
+	for _, child in ipairs(world:GetChildren()) do
+		attachStoneLabel(child)
+	end
+	world.ChildAdded:Connect(attachStoneLabel)
+end)
+stoneHintRemote.OnClientEvent:Connect(function(text)
+	if type(text) == "string" then
+		stoneHintText = text
+		refreshStoneLabels()
+	end
+end)
+task.spawn(function()
+	local ok, text = pcall(function()
+		return getStoneHintRemote:InvokeServer()
+	end)
+	if ok and type(text) == "string" then
+		stoneHintText = text
+		refreshStoneLabels()
+	end
+end)
+
 task.spawn(function()
 	local ok, unlocked = pcall(function()
 		return getGateStateRemote:InvokeServer()
@@ -1003,3 +1660,549 @@ zukanButton.MouseButton1Click:Connect(openZukan)
 
 local shopButton = makeIconButton(204, "🛒", Color3.fromRGB(230, 160, 60))
 shopButton.MouseButton1Click:Connect(openShop)
+
+-- ===== 消耗品ボタン（画面の上まん中。個数つき）=====
+-- スマホ横画面でも右アイコン列・左HUDと重ならない位置に置く
+local ITEM_BUTTONS = {
+	{ kind = "bell", icon = "🔔", color = Color3.fromRGB(240, 190, 60) },
+	{ kind = "flute", icon = "🎵", color = Color3.fromRGB(110, 190, 140) },
+	{ kind = "radar", icon = "📡", color = Color3.fromRGB(80, 170, 230) },
+	{ kind = "firework", icon = "🎆", color = Color3.fromRGB(230, 110, 170) },
+	-- ガチャ限定の消耗品
+	{ kind = "speed", icon = "👟", color = Color3.fromRGB(240, 130, 70) },
+	{ kind = "jump", icon = "🦘", color = Color3.fromRGB(120, 200, 110) },
+	{ kind = "shield", icon = "🛡️", color = Color3.fromRGB(100, 160, 240) },
+	{ kind = "glowup", icon = "🌟", color = Color3.fromRGB(250, 220, 90) },
+	{ kind = "income", icon = "💰", color = Color3.fromRGB(230, 190, 80) },
+	{ kind = "wing", icon = "🪽", color = Color3.fromRGB(150, 210, 255) },
+	{ kind = "call", icon = "📣", color = Color3.fromRGB(255, 170, 80) },
+}
+local itemButtons = {}
+local radarFolder = nil
+local radarToken = 0
+
+local function clearRadarMarkers()
+	if radarFolder then
+		radarFolder:Destroy()
+		radarFolder = nil
+	end
+end
+
+local function drawRadarMarkers(markers)
+	clearRadarMarkers()
+	if not markers or #markers == 0 then
+		return
+	end
+	radarFolder = Instance.new("Folder")
+	radarFolder.Name = "RadarMarkers"
+	radarFolder.Parent = workspace
+	for _, marker in ipairs(markers) do
+		local beam = Instance.new("Part")
+		beam.Name = "RadarBeam"
+		beam.Shape = Enum.PartType.Cylinder
+		beam.Size = Vector3.new(90, 3, 3)
+		beam.CFrame = CFrame.new(marker.x, marker.y + 45, marker.z)
+			* CFrame.Angles(0, 0, math.rad(90))
+		beam.Color = marker.gate and Color3.fromRGB(255, 210, 60)
+			or Color3.fromRGB(90, 220, 255)
+		beam.Material = Enum.Material.Neon
+		beam.Transparency = 0.45
+		beam.Anchored = true
+		beam.CanCollide = false
+		-- CanQueryがtrueだと、卵の「盗む！」プロンプトの視線判定
+		-- （RequiresLineOfSight）が光の柱に塞がれて盗めなくなる
+		beam.CanQuery = false
+		beam.CanTouch = false
+		beam.Parent = radarFolder
+		local gui = Instance.new("BillboardGui")
+		gui.Size = UDim2.new(0, 90, 0, 90)
+		gui.StudsOffset = Vector3.new(0, 10, 0)
+		gui.AlwaysOnTop = true
+		gui.Parent = beam
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.new(1, 0, 1, 0)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.SourceSansBold
+		label.TextSize = 52
+		label.Text = marker.gate and "⭐" or "📡"
+		label.Parent = gui
+	end
+end
+
+local function startRadar(markers, length)
+	radarToken = radarToken + 1
+	local token = radarToken
+	drawRadarMarkers(markers)
+	task.spawn(function()
+		local elapsed = 0
+		while elapsed < (length or 180) and radarToken == token do
+			task.wait(10)
+			elapsed = elapsed + 10
+			if radarToken ~= token then
+				return
+			end
+			local ok, fresh = pcall(function()
+				return radarMarkersRemote:InvokeServer()
+			end)
+			if not ok or not fresh then
+				break
+			end
+			drawRadarMarkers(fresh)
+		end
+		if radarToken == token then
+			clearRadarMarkers()
+		end
+	end)
+end
+
+function refreshItemBar(counts)
+	if not counts then
+		return
+	end
+	for kind, button in pairs(itemButtons) do
+		local count = counts[kind] or 0
+		button.Text = button:GetAttribute("Icon") .. "\n" .. count
+		button.BackgroundColor3 = count > 0
+			and button:GetAttribute("BaseColor")
+			or Color3.fromRGB(165, 165, 175)
+	end
+end
+
+
+-- ===== 📣 欲しい文字を呼ぶ（ガチャ伝説のボタン）=====
+local callPanel = makePanel("📣 欲しい文字を呼ぶ")
+local callSearch = Instance.new("TextBox")
+callSearch.Size = UDim2.new(1, -32, 0, 40)
+callSearch.Position = UDim2.new(0, 16, 0, 58)
+callSearch.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+callSearch.Font = Enum.Font.SourceSansBold
+callSearch.TextSize = 20
+callSearch.PlaceholderText = "文字や読みでさがす（例: 龍、りゅう）"
+callSearch.Text = ""
+callSearch.Parent = callPanel
+addCorner(callSearch, 10)
+
+local callAreaRow = Instance.new("Frame")
+callAreaRow.Size = UDim2.new(1, -32, 0, 80)
+callAreaRow.Position = UDim2.new(0, 16, 0, 104)
+callAreaRow.BackgroundTransparency = 1
+callAreaRow.Parent = callPanel
+local callAreaLayout = Instance.new("UIGridLayout")
+callAreaLayout.CellSize = UDim2.new(0, 70, 0, 36)
+callAreaLayout.CellPadding = UDim2.new(0, 4, 0, 4)
+callAreaLayout.Parent = callAreaRow
+
+local callList = Instance.new("ScrollingFrame")
+callList.Size = UDim2.new(1, -32, 1, -266)
+callList.Position = UDim2.new(0, 16, 0, 190)
+callList.BackgroundColor3 = Color3.fromRGB(245, 238, 220)
+callList.BorderSizePixel = 0
+callList.Parent = callPanel
+addCorner(callList, 12)
+local callGrid = Instance.new("UIGridLayout")
+callGrid.CellSize = UDim2.new(0, 68, 0, 58)
+callGrid.CellPadding = UDim2.new(0, 6, 0, 6)
+callGrid.Parent = callList
+setupScroll(callList, callGrid)
+
+local callSelected = Instance.new("TextLabel")
+callSelected.Size = UDim2.new(1, -216, 0, 52)
+callSelected.Position = UDim2.new(0, 16, 1, -64)
+callSelected.BackgroundTransparency = 1
+callSelected.Font = Enum.Font.SourceSansBold
+callSelected.TextSize = 20
+callSelected.TextWrapped = true
+callSelected.TextXAlignment = Enum.TextXAlignment.Left
+callSelected.TextColor3 = Color3.fromRGB(80, 60, 110)
+callSelected.Text = "呼びたい文字を選んでね"
+callSelected.Parent = callPanel
+
+local callConfirm = makeButton(callPanel, UDim2.new(0, 184, 0, 52),
+	UDim2.new(1, -200, 1, -64), "📣 呼ぶ！",
+	Color3.fromRGB(230, 150, 60))
+callConfirm.TextSize = 24
+
+local callGroups, callAreaFilter, callChosen = nil, nil, nil
+local function refreshCallList()
+	for _, child in ipairs(callList:GetChildren()) do
+		if child:IsA("TextButton") then
+			child:Destroy()
+		end
+	end
+	if not callGroups then
+		return
+	end
+	local query = callSearch.Text
+	for _, group in ipairs(callGroups) do
+		if not callAreaFilter or callAreaFilter == group.area then
+			for _, entry in ipairs(group.chars) do
+				if query == "" or string.find(entry.char, query, 1, true)
+					or string.find(entry.reading, query, 1, true) then
+					local button = makeButton(callList,
+						UDim2.new(0, 68, 0, 58), UDim2.new(0, 0, 0, 0),
+						entry.char .. "\n" .. entry.reading,
+						callChosen == entry.char
+							and Color3.fromRGB(240, 170, 60)
+							or Color3.fromRGB(120, 140, 220))
+					button.TextSize = 20
+					makeDragScrollable(button, callList)
+					local char, reading, area =
+						entry.char, entry.reading, group.area
+					button.MouseButton1Click:Connect(function()
+						if wasDragged(button) then
+							return
+						end
+						callChosen = char
+						callSelected.Text = "「" .. char .. "」（"
+							.. reading .. "・" .. area
+							.. "）を呼ぶ？ ボタンは1回でなくなるよ"
+						refreshCallList()
+					end)
+				end
+			end
+		end
+	end
+end
+callSearch:GetPropertyChangedSignal("Text"):Connect(refreshCallList)
+
+local function refreshCallAreas()
+	for _, child in ipairs(callAreaRow:GetChildren()) do
+		if child:IsA("TextButton") then
+			child:Destroy()
+		end
+	end
+	if not callGroups then
+		return
+	end
+	local areas = { "全部" }
+	for _, group in ipairs(callGroups) do
+		table.insert(areas, group.area)
+	end
+	for _, area in ipairs(areas) do
+		local selected = (area == "全部" and not callAreaFilter)
+			or callAreaFilter == area
+		local button = makeButton(callAreaRow, UDim2.new(0, 72, 0, 38),
+			UDim2.new(0, 0, 0, 0), area,
+			selected and Color3.fromRGB(240, 170, 60)
+				or Color3.fromRGB(150, 140, 180))
+		button.TextSize = 16
+		button.MouseButton1Click:Connect(function()
+			callAreaFilter = area ~= "全部" and area or nil
+			refreshCallAreas()
+			refreshCallList()
+		end)
+	end
+end
+
+local function openCallPicker()
+	local ok, result = pcall(function()
+		return getCallCharsRemote:InvokeServer()
+	end)
+	if not ok or not result then
+		showAnnounce("通信に失敗しちゃった。もう一度ためしてね")
+		return
+	end
+	if (result.count or 0) <= 0 then
+		showAnnounce("📣 呼ぶボタンを持ってないよ。ガチャの伝説で出るよ")
+		return
+	end
+	callGroups = result.groups
+	callAreaFilter = "ひらがな" -- 最初は1エリア分だけ出して軽くする
+	callChosen = nil
+	callSelected.Text = "呼びたい文字を選んでね（ボタン "
+		.. result.count .. "個）"
+	callPanel.Visible = true
+	refreshCallAreas()
+	refreshCallList()
+end
+
+callConfirm.MouseButton1Click:Connect(function()
+	if not callChosen then
+		callSelected.Text = "先に呼びたい文字を選んでね"
+		return
+	end
+	local ok, result = pcall(function()
+		return callCharRemote:InvokeServer(callChosen)
+	end)
+	if not ok or not result then
+		showAnnounce("通信に失敗しちゃった。もう一度ためしてね")
+		return
+	end
+	if result.itemCounts and refreshItemBar then
+		refreshItemBar(result.itemCounts)
+	end
+	showAnnounce(result.message)
+	if result.success then
+		callPanel.Visible = false
+		callChosen = nil
+	end
+end)
+
+for i, def in ipairs(ITEM_BUTTONS) do
+	-- ボタンの数に合わせて中央に並べる（スマホ横画面でも収まる幅）
+	local totalWidth = #ITEM_BUTTONS * 52 - 4
+	local button = makeButton(gui, UDim2.new(0, 48, 0, 52),
+		UDim2.new(0.5, -totalWidth / 2 + (i - 1) * 52, 0, 8),
+		def.icon .. "\n0", def.color)
+	button.TextSize = 19
+	button:SetAttribute("Icon", def.icon)
+	button:SetAttribute("BaseColor", def.color)
+	button.BackgroundColor3 = Color3.fromRGB(165, 165, 175)
+	itemButtons[def.kind] = button
+	local kind = def.kind
+	button.MouseButton1Click:Connect(function()
+		if kind == "call" then
+			openCallPicker()
+			return
+		end
+		local ok, result = pcall(function()
+			return useItemRemote:InvokeServer(kind)
+		end)
+		if not ok or not result then
+			showAnnounce("通信に失敗しちゃった。もう一度ためしてね")
+			return
+		end
+		if result.itemCounts then
+			refreshItemBar(result.itemCounts)
+		end
+		if result.message then
+			showAnnounce(result.message)
+		end
+		if kind == "radar" and result.success then
+			startRadar(result.markers, result.radarLength)
+		end
+	end)
+end
+
+task.spawn(function()
+	local ok, counts = pcall(function()
+		return getItemsRemote:InvokeServer()
+	end)
+	if ok and counts then
+		refreshItemBar(counts)
+	end
+end)
+
+-- ===== ウインドウと画面上ボタンの重なり回避 =====
+-- 消耗品ボタン（画面上まん中）と左上のお金・速さ表示は、
+-- 図鑑・お店・組み合わせ台などのウインドウに重なるので、
+-- どれか1つでも開いている間は隠し、閉じたら戻す。
+-- 右側のアイコン列（🧪/📖/🛒）はパネル側が幅を予約して
+-- 重ならないようにしてあるので、開いたままでも押せる。
+function updatePanelHudVisibility()
+	local anyOpen = false
+	for _, panel in ipairs(allPanels) do
+		if panel.Visible then
+			anyOpen = true
+			break
+		end
+	end
+	moneyLabel.Visible = not anyOpen
+	speedLabel.Visible = not anyOpen
+	for _, button in pairs(itemButtons) do
+		button.Visible = not anyOpen
+	end
+end
+updatePanelHudVisibility()
+
+
+-- ===== 効果音・音楽（Roblox標準サウンドだけ使う）=====
+-- 外部アセットIDは使わず、rbxasset://sounds/ 配下の標準音を
+-- 音程（PlaybackSpeed）と音量を変えて使い分ける。
+-- BGMは標準のピーン音を五音階でゆっくり鳴らす小さなループ。
+-- 夜は低くゆっくり、黄金の空は高く明るく変わる。
+local SOUND_ASSETS = {
+	ping = "rbxasset://sounds/electronicpingshort.wav",
+	swoosh = "rbxasset://sounds/swoosh.wav",
+	oof = "rbxasset://sounds/uuhhh.mp3",
+	land = "rbxasset://sounds/action_jump_land.mp3",
+	jump = "rbxasset://sounds/action_jump.mp3",
+}
+local soundMuted = false
+local musicMode = "day" -- day / night / golden
+local soundFolder = Instance.new("Folder")
+soundFolder.Name = "MojiSounds"
+soundFolder.Parent = gui
+
+local function playTone(asset, pitch, volume, delaySeconds)
+	if soundMuted then
+		return
+	end
+	local function fire()
+		if soundMuted then
+			return
+		end
+		local sound = Instance.new("Sound")
+		sound.SoundId = SOUND_ASSETS[asset] or SOUND_ASSETS.ping
+		sound.PlaybackSpeed = pitch or 1
+		sound.Volume = math.clamp(volume or 0.25, 0, 0.6) -- 音量上限
+		sound.Parent = soundFolder
+		sound:Play()
+		task.delay(3, function()
+			sound:Destroy()
+		end)
+	end
+	if delaySeconds and delaySeconds > 0 then
+		task.delay(delaySeconds, fire)
+	else
+		fire()
+	end
+end
+
+-- 場面ごとの効果音（音量は控えめ。スマホでもうるさくない範囲）
+local SFX = {
+	steal = { { "swoosh", 1.3, 0.32 }, { "ping", 1.6, 0.18, 0.08 } },
+	escape = { { "ping", 1.2, 0.22 }, { "ping", 1.8, 0.22, 0.14 } },
+	hatch = { { "ping", 1.5, 0.25 }, { "ping", 2.0, 0.25, 0.13 },
+		{ "ping", 2.5, 0.2, 0.26 } },
+	discovery = { { "ping", 1.8, 0.28 }, { "ping", 2.4, 0.28, 0.12 },
+		{ "ping", 3.0, 0.24, 0.24 } },
+	gate = { { "ping", 0.9, 0.3 }, { "ping", 1.35, 0.3, 0.18 },
+		{ "ping", 1.8, 0.3, 0.36 }, { "swoosh", 0.8, 0.25, 0.1 } },
+	fanfare = { { "ping", 1.2, 0.3 }, { "ping", 1.5, 0.3, 0.14 },
+		{ "ping", 1.8, 0.3, 0.28 }, { "ping", 2.4, 0.32, 0.42 } },
+	anger = { { "oof", 0.55, 0.34 }, { "oof", 0.45, 0.3, 0.22 } },
+	caught = { { "oof", 1.0, 0.45 }, { "land", 0.7, 0.3, 0.05 } },
+	shield = { { "ping", 2.2, 0.3 }, { "swoosh", 1.1, 0.25 } },
+	gacha = { { "ping", 1.4, 0.24 }, { "ping", 1.9, 0.24, 0.1 },
+		{ "ping", 2.3, 0.24, 0.2 } },
+	gachaRare = { { "ping", 1.4, 0.3 }, { "ping", 1.9, 0.3, 0.1 },
+		{ "ping", 2.3, 0.3, 0.2 }, { "ping", 2.8, 0.32, 0.32 },
+		{ "ping", 3.4, 0.3, 0.46 } },
+	buy = { { "ping", 1.35, 0.24 }, { "ping", 1.8, 0.2, 0.09 } },
+	combine = { { "ping", 1.6, 0.26 }, { "ping", 2.1, 0.24, 0.11 } },
+	fail = { { "ping", 0.55, 0.2 }, { "ping", 0.45, 0.18, 0.16 } },
+}
+function playSfx(kind)
+	if kind == "night" or kind == "dawn" or kind == "golden" then
+		musicMode = kind == "dawn" and "day" or kind
+		if kind == "golden" then
+			playTone("ping", 2.0, 0.22)
+			playTone("ping", 2.6, 0.22, 0.16)
+		elseif kind == "night" then
+			playTone("ping", 0.8, 0.16)
+		else
+			playTone("ping", 1.4, 0.18)
+		end
+		return
+	end
+	local notes = SFX[kind]
+	if not notes then
+		return
+	end
+	for _, note in ipairs(notes) do
+		playTone(note[1], note[2], note[3], note[4])
+	end
+end
+playSoundRemote.OnClientEvent:Connect(playSfx)
+
+-- ミュートボタン（右アイコン列の下。パネルと重ならない）
+local muteButton = makeIconButton(268, "🔊", Color3.fromRGB(120, 130, 150))
+muteButton.MouseButton1Click:Connect(function()
+	soundMuted = not soundMuted
+	muteButton.Text = soundMuted and "🔇" or "🔊"
+	if not soundMuted then
+		playTone("ping", 1.6, 0.2)
+	end
+end)
+
+-- BGM: 五音階の小さなループ。昼・夜・黄金の空で音程と速さが変わる。
+task.spawn(function()
+	local melody = { 1, 1.125, 1.26, 1.5, 1.68, 1.5, 1.26, 1.125,
+		1, 0.89, 1, 1.26, 1.5, 1.26, 1.125, 1 }
+	local step = 0
+	while true do
+		local interval = musicMode == "night" and 0.72
+			or (musicMode == "golden" and 0.36 or 0.48)
+		task.wait(interval)
+		if not soundMuted then
+			step = step % #melody + 1
+			local base = musicMode == "night" and 0.62
+				or (musicMode == "golden" and 1.05 or 0.84)
+			-- 4拍に1回だけ低音を添える
+			if step % 4 == 1 then
+				playTone("ping", base * 0.5, 0.05)
+			end
+			playTone("ping", base * melody[step],
+				musicMode == "night" and 0.055 or 0.075)
+		end
+	end
+end)
+
+-- ===== 足音 =====
+-- 自分の足音: 走っている間、速さに合わせて小さく鳴る。
+-- 守り手の足音: 距離が近いほど大きく（上限つき）、
+-- 追いかけられていると焦る。追加守り手も同じ「守り手」モデル。
+task.spawn(function()
+	local stepSide = 0
+	local lastStepAt = 0
+	local guardState = {} -- [model] = { pos, lastStepAt, side }
+	while true do
+		task.wait(0.08)
+		local character = player.Character
+		local root = character
+			and character:FindFirstChild("HumanoidRootPart")
+		local humanoid = character
+			and character:FindFirstChildOfClass("Humanoid")
+		if root and humanoid and not soundMuted then
+			local now = os.clock()
+			local vel = root.AssemblyLinearVelocity
+			local flatSpeed = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
+			local grounded = humanoid.FloorMaterial ~= Enum.Material.Air
+			if flatSpeed > 5 and grounded then
+				local interval = math.clamp(7.5 / flatSpeed, 0.22, 0.5)
+				if now - lastStepAt >= interval then
+					lastStepAt = now
+					stepSide = 1 - stepSide
+					playTone("land", stepSide == 0 and 0.85 or 0.75,
+						math.clamp(0.05 + flatSpeed * 0.003, 0.06, 0.16))
+				end
+			end
+			-- 守り手の足音（距離で音量。近いほど大きく、上限0.5）
+			local world = workspace:FindFirstChild("MojiGame")
+			if world then
+				local seen = {}
+				for _, child in ipairs(world:GetChildren()) do
+					if child:IsA("Model") and child.Name == "守り手"
+						and child.PrimaryPart then
+						seen[child] = true
+						local body = child.PrimaryPart
+						local state = guardState[child]
+						if not state then
+							state = { pos = body.Position,
+								lastStepAt = 0, side = 0 }
+							guardState[child] = state
+						end
+						local moved = (body.Position - state.pos).Magnitude
+						state.pos = body.Position
+						local guardSpeed = moved / 0.08
+						local dist = (body.Position - root.Position).Magnitude
+						if guardSpeed > 4 and dist < 95 then
+							local interval = math.clamp(
+								11 / guardSpeed, 0.24, 0.6)
+							if now - state.lastStepAt >= interval then
+								state.lastStepAt = now
+								state.side = 1 - state.side
+								local closeness = math.clamp(
+									1 - dist / 95, 0, 1)
+								-- 近いほど急に大きくなる（焦る感じ）
+								local volume = math.min(0.5,
+									0.03 + closeness * closeness * 0.55)
+								local size = body.Size.X
+								playTone("land",
+									(state.side == 0 and 0.62 or 0.55)
+										* math.clamp(7 / size, 0.7, 1.25),
+									volume)
+							end
+						end
+					end
+				end
+				for model in pairs(guardState) do
+					if not seen[model] then
+						guardState[model] = nil
+					end
+				end
+			end
+		end
+	end
+end)
