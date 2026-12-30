@@ -41,6 +41,7 @@ local DataStoreService = game:GetService("DataStoreService")
 local Lighting = game:GetService("Lighting")
 local TweenService = game:GetService("TweenService")
 local TextService = game:GetService("TextService")
+local RunService = game:GetService("RunService")
 
 -- ===== 設定 =====
 local HATCH_TIME = 5        -- 孵化にかかる時間（秒）
@@ -54,12 +55,13 @@ local GOLDEN_LENGTH = 120   -- 黄金の空の長さ（秒）
 local GOLDEN_EGG_RATE = 0.05 -- 黄金の空に最果ての金の卵が出る確率
 local SAFE_X = 10           -- ここより左（マイナス側）が安全地帯
 local BASE_WALKSPEED = 16   -- 最初の足の速さ
-local SPEED_PER_LEVEL = 1   -- トレーニングレベル1つで増える速さ
-local MAX_TRAINING_LEVEL = 16 -- トレーニングで上がる速さの上限（+16）
+local STUDIO_START_SPEED = 40 -- Studioテストプレイ時のみの初期スピード
+local SPEED_PER_LEVEL = 1   -- トレーニングレベル1つで増える速さ・上限
+local MAX_TRAINING_LEVEL = 16 -- トレーニングで上がる上限レベル（+16）
+local BASE_SPEED_CAP = 33   -- 初期スピード上限（小3エリアの31までお金・くつ・あし強化で逃げ切れる）
 local MAX_SPEED = 49        -- 速さ全体の上限（基本16+鍛錬16+くつ12+あし5）
 -- トレーニングはレベルが上がるほど必要点数が増える（指数的）。
--- Lv1マシン（1点/秒）で次のエリア分（約+3）鍛えるのに、
--- 序盤は数分、奥では数十分〜かかる。マシン強化で短縮できる。
+-- ランニングマシンで鍛えることで、小4エリア以降に必要なスピード上限（キャップ）を解放できる。
 local TRAINING_CUMULATIVE = { 0 } -- [レベル+1] = そのレベル到達までの累計点
 for level = 1, MAX_TRAINING_LEVEL do
 	local cost = math.floor(120 * 1.35 ^ (level - 1) + 0.5)
@@ -72,6 +74,16 @@ local function trainingLevelOf(points)
 		level = level + 1
 	end
 	return level
+end
+local function getEffectiveBaseSpeed()
+	return RunService:IsStudio() and STUDIO_START_SPEED or BASE_WALKSPEED
+end
+local function speedCapOf(points)
+	local cap = BASE_SPEED_CAP + trainingLevelOf(points) * SPEED_PER_LEVEL
+	if RunService:IsStudio() then
+		cap = math.max(cap, STUDIO_START_SPEED)
+	end
+	return math.min(MAX_SPEED, cap)
 end
 local RIVER_SLOW = 0.55     -- 川の中での速さの倍率
 
@@ -253,6 +265,7 @@ local V12 = {
 	-- +0.35分良くなる（巨大1%→約2.8%、特大5%→約11%）。
 	LUCK_LENGTH = 120,
 	LUCK_GLOW = 0.35,
+	LUCK_RADIUS = 80,           -- 花火の幸運アップが周囲のプレイヤーに届く範囲（スタッド）
 	-- 夜（2026-12-28 達也「夜の意味が少し薄い。夜は守り手以外にも
 	-- 邪魔するキャラが出る代わりに、レア文字が出る確率が増える」
 	-- 「守り手が強くなる夜、この時間も昼と同じにしよう。もう少し
@@ -265,7 +278,7 @@ local V12 = {
 	NIGHT_GLOW = 0.55,
 	NIGHT_GUARD_SPEED = 1.10, -- 夜の守り手の速さ（旧: 眠くて0.72倍）
 	NIGHT_CHARGE_SPEED = 1.05, -- 夜の突進の速さ（旧0.8倍）
-	NIGHT_CATCH_BONUS = 0.8, -- 夜の捕獲半径の上乗せ
+	NIGHT_CATCH_BONUS = 0.3, -- 夜の捕獲半径の上乗せ（v13.1で0.8→0.3に縮小）
 	NIGHT_TEASE_MULT = 1.5, -- 夜はからかいで怒る速さが1.5倍
 	NIGHT_GRASS_MULT = 1.3, -- 夜は草むらで見失わせるのに必要な距離
 	-- あし／かばんレベルアップ（2026-12-28 達也が持ち込んだ提案を
@@ -298,7 +311,7 @@ local V12 = {
 	-- 伸ばして捕まえようとし、その瞬間だけ捕獲範囲が少し広がる。
 	-- 正面にいる場合だけ効くので、横へ切り返せば避けられる。
 	REACH_TIME = 0.45,      -- 手を伸ばしている秒数
-	REACH_BONUS = 1.6,      -- その間の捕獲半径の上乗せ
+	REACH_BONUS = 0.6,      -- その間の捕獲半径の上乗せ（v13.1で1.6→0.6に縮小）
 	-- 追跡が長引くほど守り手が速くなる（2026-12-28 達也「逃げ回れば
 	-- 逃げ回るほど、守り手のスピードも上がる。最終的にはテクニックで
 	-- 逃げるしかなくなる」「振り切れないじゃなくて、追いつかれちゃう」）。
@@ -335,7 +348,7 @@ local V12 = {
 	-- 最初は草原、砂漠、雪、いわば、海岸、海とか。最果ては不思議な空間」）。
 	-- x1〜x2は門の位置で区切る。地面・丘・草むら・景色の色はここで決まる。
 	THEMES = {
-		{ name = "草原", x1 = 10, x2 = 165, stud = true,
+		{ name = "草原", x1 = 10, x2 = 242, stud = true,
 			ground = Color3.fromRGB(36, 121, 32),
 			material = Enum.Material.Glacier,
 			hill = Color3.fromRGB(95, 185, 95),
@@ -346,7 +359,7 @@ local V12 = {
 			rock = Color3.fromRGB(140, 140, 150),
 			accent = Color3.fromRGB(255, 170, 200), flowers = true,
 			pit = Color3.fromRGB(96, 158, 88) },
-		{ name = "森林", x1 = 165, x2 = 315, stud = true,
+		{ name = "森林", x1 = 242, x2 = 467, stud = true,
 			ground = Color3.fromRGB(27, 94, 38),
 			material = Enum.Material.Glacier,
 			hill = Color3.fromRGB(62, 140, 70),
@@ -357,7 +370,7 @@ local V12 = {
 			rock = Color3.fromRGB(122, 126, 118),
 			accent = Color3.fromRGB(255, 190, 120), flowers = true,
 			pit = Color3.fromRGB(70, 120, 66) },
-		{ name = "海岸", x1 = 315, x2 = 465,
+		{ name = "海岸", x1 = 467, x2 = 692,
 			ground = Color3.fromRGB(238, 214, 155),
 			material = Enum.Material.Sand,
 			hill = Color3.fromRGB(245, 226, 178),
@@ -368,7 +381,7 @@ local V12 = {
 			rock = Color3.fromRGB(186, 174, 152),
 			accent = Color3.fromRGB(255, 150, 90), flowers = true,
 			pit = Color3.fromRGB(196, 164, 104) },
-		{ name = "砂漠", x1 = 465, x2 = 615,
+		{ name = "砂漠", x1 = 692, x2 = 917,
 			ground = Color3.fromRGB(232, 176, 96),
 			material = Enum.Material.Sand,
 			hill = Color3.fromRGB(242, 192, 112),
@@ -379,7 +392,7 @@ local V12 = {
 			rock = Color3.fromRGB(192, 142, 92),
 			accent = Color3.fromRGB(214, 150, 70),
 			pit = Color3.fromRGB(190, 132, 66) },
-		{ name = "洞窟", x1 = 615, x2 = 765,
+		{ name = "洞窟", x1 = 917, x2 = 1142,
 			ground = Color3.fromRGB(78, 72, 80),
 			material = Enum.Material.Slate,
 			hill = Color3.fromRGB(100, 94, 104),
@@ -390,7 +403,7 @@ local V12 = {
 			rock = Color3.fromRGB(92, 88, 100),
 			accent = Color3.fromRGB(130, 225, 255),
 			pit = Color3.fromRGB(58, 54, 64) },
-		{ name = "雪", x1 = 765, x2 = 915,
+		{ name = "雪", x1 = 1142, x2 = 1367,
 			ground = Color3.fromRGB(238, 245, 252),
 			material = Enum.Material.Snow,
 			hill = Color3.fromRGB(232, 240, 250),
@@ -401,7 +414,7 @@ local V12 = {
 			rock = Color3.fromRGB(198, 214, 230),
 			accent = Color3.fromRGB(150, 210, 245),
 			pit = Color3.fromRGB(168, 196, 220) },
-		{ name = "火山", x1 = 915, x2 = 1065,
+		{ name = "火山", x1 = 1367, x2 = 1592,
 			ground = Color3.fromRGB(92, 58, 48),
 			material = Enum.Material.Basalt,
 			hill = Color3.fromRGB(122, 74, 56),
@@ -412,7 +425,7 @@ local V12 = {
 			rock = Color3.fromRGB(56, 48, 52),
 			accent = Color3.fromRGB(255, 110, 40),
 			pit = Color3.fromRGB(66, 42, 36) },
-		{ name = "最果て", x1 = 1065, x2 = 1240,
+		{ name = "最果て", x1 = 1592, x2 = 1855,
 			ground = Color3.fromRGB(66, 48, 116),
 			material = Enum.Material.Slate,
 			hill = Color3.fromRGB(94, 72, 152),
@@ -701,7 +714,7 @@ end
 
 local ZONES = {
 	{
-		name = "ひらがな", x = 90, guardSpeed = 20.5, income = 2, guardKind = "cat",
+		name = "ひらがな", x = 126, guardSpeed = 20.5, income = 2, guardKind = "cat",
 		color = Color3.fromRGB(255, 255, 255),
 		nests = {
 			{ label = "あ行の巣", z = -80,
@@ -722,7 +735,7 @@ local ZONES = {
 		},
 	},
 	{
-		name = "1年生", x = 240, guardSpeed = 25, income = 10, guardKind = "dog",
+		name = "1年生", x = 355, guardSpeed = 25, income = 10, guardKind = "dog",
 		color = Color3.fromRGB(180, 255, 180),
 		nests = {
 			{ label = "oni", z = -88, guardKind = "oni",
@@ -758,7 +771,7 @@ local ZONES = {
 		},
 	},
 	{
-		name = "2年生", x = 390, guardSpeed = 28, income = 25, guardKind = "bird",
+		name = "2年生", x = 580, guardSpeed = 28, income = 25, guardKind = "bird",
 		color = Color3.fromRGB(150, 220, 255),
 		nests = {
 			{ label = "bird", z = -80,
@@ -794,7 +807,7 @@ local ZONES = {
 		},
 	},
 	{
-		name = "3年生", x = 540, guardSpeed = 31, income = 55, guardKind = "fox",
+		name = "3年生", x = 805, guardSpeed = 31, income = 55, guardKind = "fox",
 		color = Color3.fromRGB(255, 200, 150),
 		nests = {
 			{ label = "fox", z = -80,
@@ -824,7 +837,7 @@ local ZONES = {
 		},
 	},
 	{
-		name = "4年生", x = 690, guardSpeed = 35, income = 110, guardKind = "bear",
+		name = "4年生", x = 1030, guardSpeed = 35, income = 110, guardKind = "bear",
 		color = Color3.fromRGB(210, 180, 150),
 		nests = {
 			{ label = "bear", z = -80,
@@ -854,7 +867,7 @@ local ZONES = {
 		},
 	},
 	{
-		name = "5年生", x = 840, guardSpeed = 39, income = 220, guardKind = "wolf",
+		name = "5年生", x = 1255, guardSpeed = 39, income = 220, guardKind = "wolf",
 		color = Color3.fromRGB(190, 170, 255),
 		nests = {
 			{ label = "wolf", z = -80,
@@ -884,7 +897,7 @@ local ZONES = {
 		},
 	},
 	{
-		name = "6年生", x = 990, guardSpeed = 44.5, income = 430, guardKind = "tiger",
+		name = "6年生", x = 1480, guardSpeed = 44.5, income = 430, guardKind = "tiger",
 		color = Color3.fromRGB(255, 170, 170),
 		nests = {
 			{ label = "tiger", z = -80,
@@ -917,7 +930,7 @@ local ZONES = {
 		},
 	},
 	{
-		name = "最果て", x = 1140, guardSpeed = 54, income = 850, guardKind = "dragon",
+		name = "最果て", x = 1723, guardSpeed = 54, income = 850, guardKind = "dragon",
 		color = Color3.fromRGB(255, 205, 60),
 		nests = {
 			{ label = "dragon", z = -80,
@@ -2915,6 +2928,35 @@ function V12.luckGlow(player)
 	return 0
 end
 
+-- 🎆 幸運アップ状態を付与し、クライアントへ属性で同期する
+function V12.grantLuck(targetPlayer, duration)
+	local tState = playerState[targetPlayer]
+	if not tState then
+		return
+	end
+	local now = os.clock()
+	local dur = duration or V12.LUCK_LENGTH
+	local untilClock = math.max(tState.luckUntil or 0, now + dur)
+	tState.luckUntil = untilClock
+	local remain = math.max(0, untilClock - now)
+	targetPlayer:SetAttribute("IsLucky", true)
+	targetPlayer:SetAttribute("LuckyUntil", workspace:GetServerTimeNow() + remain)
+	-- 旧の常時点灯Sparklesが残っていれば削除（「走ると星が出る」に統一）
+	local oldRoot = targetPlayer.Character
+		and targetPlayer.Character:FindFirstChild("HumanoidRootPart")
+	local oldSparkles = oldRoot and oldRoot:FindFirstChild("LuckSparkles")
+	if oldSparkles then
+		oldSparkles:Destroy()
+	end
+	task.delay(remain + 0.1, function()
+		local curState = playerState[targetPlayer]
+		if targetPlayer.Parent and curState
+			and (curState.luckUntil or 0) <= os.clock() then
+			targetPlayer:SetAttribute("IsLucky", false)
+		end
+	end)
+end
+
 -- スパナの残り回数。古いセーブ・古い状態では true（無限）だったので、
 -- true は2回分として扱う（移行で損をしない）。
 function V12.wrenchUses(state, zoneIndex)
@@ -3015,9 +3057,10 @@ local function applySpeed(player)
 		return
 	end
 	local trainingLevel = trainingLevelOf(state.training)
-	local speed = BASE_WALKSPEED + trainingLevel * SPEED_PER_LEVEL
+	local cap = speedCapOf(state.training)
+	local speed = getEffectiveBaseSpeed() + trainingLevel * SPEED_PER_LEVEL
 		+ state.shoe * 2 + (state.legLevel or 0)
-	speed = math.min(MAX_SPEED, speed)
+	speed = math.min(cap, speed)
 	-- 卵を複数運ぶと重くて少し遅くなる（2個目から1個ごとに-0.8）
 	local eggCount = V12.carryCount(player)
 	for i = 2, eggCount do
@@ -3427,7 +3470,7 @@ local function applyStudLook(part)
 		part.MaterialVariant = "2022 Stud"
 	end)
 end
--- 地面: x=-80〜1240、幅220。エリアごとに色と素材を変える
+-- 地面: x=-80〜1855（安全地帯より東を1.5倍）、奥行き220。エリアごとに色と素材を変える
 -- （草原だけ元のMapのスタッズ柄。他は砂・岩・雪などの素材感）。
 do
 	for index = 1, 8 do
@@ -3444,91 +3487,97 @@ do
 		if index == 3 then
 			-- 海岸: 南のはしに海と波打ち際
 			local sea = makePart("CoastSea",
-				Vector3.new(width, 0.4, 9),
-				Vector3.new((x1 + theme.x2) / 2, 0.12, -105.5),
-				Color3.fromRGB(64, 160, 225), world)
+				Vector3.new(width, 0.4, 14),
+				Vector3.new((x1 + theme.x2) / 2, 0.12, -103),
+				Color3.fromRGB(54, 128, 178), world)
+			sea.Material = Enum.Material.Glass
+			sea.Reflectance = 0.15
 			sea.CanCollide = false
-			sea.Transparency = 0.2
+			sea.Transparency = 0.24
 			local foam = makePart("CoastFoam",
-				Vector3.new(width, 0.3, 1.6),
-				Vector3.new((x1 + theme.x2) / 2, 0.16, -100.4),
-				Color3.fromRGB(255, 255, 255), world)
+				Vector3.new(width, 0.3, 2.0),
+				Vector3.new((x1 + theme.x2) / 2, 0.16, -95.5),
+				Color3.fromRGB(238, 245, 250), world)
 			foam.CanCollide = false
-			foam.Transparency = 0.35
+			foam.Transparency = 0.38
 		end
 	end
 end
 -- アルファベットエリアの地面（南へ横に広げた別の道）。
--- 本体 x=-20〜200、z=-345〜-125。入口の通路 x=70〜110、z=-125〜-110。
+-- 本体 x=-20〜200、z=-455〜-125。入口の通路 x=70〜110、z=-125〜-110。
 do
 	local theme = V12.THEMES[9]
 	local branch = makePart("AlphabetGround", Vector3.new(220, 1, 330),
-		Vector3.new(90, -0.5, -290), theme.ground, world)
-	-- 奥エリア（z=-275より南）は少し紫がかった地面で区別する
+		Vector3.new(90, -0.5, -290), Color3.fromRGB(96, 138, 76), world)
+	branch.Material = Enum.Material.Grass
+	-- 奥エリア（z=-275より南）は落ち着いたスレート色・石系で区別する
 	local deep = makePart("AlphabetDeepGround", Vector3.new(220, 1.05, 180),
-		Vector3.new(90, -0.45, -365), Color3.fromRGB(165, 170, 250), world)
-	deep.Material = Enum.Material.SmoothPlastic
+		Vector3.new(90, -0.45, -365), Color3.fromRGB(92, 86, 132), world)
+	deep.Material = Enum.Material.Slate
 	-- 手前と奥の境目の壁（真ん中に隙間。奥の守り手は回り込む）
 	for _, seg in ipairs({ { -20, 74 }, { 106, 200 } }) do
 		local length = seg[2] - seg[1]
-		makePart("AlphabetMidWall", Vector3.new(length, 14, 2.2),
-			Vector3.new((seg[1] + seg[2]) / 2, 7, -275),
-			Color3.fromRGB(190, 180, 230), world)
+		local midW = makePart("AlphabetMidWall", Vector3.new(length, 15, 2.6),
+			Vector3.new((seg[1] + seg[2]) / 2, 6.5, -275),
+			Color3.fromRGB(92, 88, 108), world)
+		midW.Material = Enum.Material.Slate
+		local midCap = makePart("AlphabetMidWallCap", Vector3.new(length, 0.9, 3.4),
+			Vector3.new((seg[1] + seg[2]) / 2, 14.3, -275),
+			Color3.fromRGB(76, 72, 92), world)
+		midCap.Material = Enum.Material.Cobblestone
 	end
-	branch.Material = theme.material
 	local path = makePart("AlphabetPath", Vector3.new(40, 1, 16),
-		Vector3.new(90, -0.5, -117.5), Color3.fromRGB(255, 240, 200), world)
-	path.Material = Enum.Material.SmoothPlastic
-	-- 入口の目印（Aの門柱2本。文字は飾りブロック側）
+		Vector3.new(90, -0.5, -117.5), Color3.fromRGB(172, 160, 136), world)
+	path.Material = Enum.Material.Cobblestone
+	-- 入口の門（木製・石製のアーチ。メインエリアとデザイン統一）
 	for _, side in ipairs({ -1, 1 }) do
-		makePart("AlphabetGatePost", Vector3.new(3, 14, 3),
+		local pBase = makePart("AlphabetGateBase", Vector3.new(4.2, 1.8, 4.2),
+			Vector3.new(90 + side * 21, 0.4, -112),
+			Color3.fromRGB(118, 114, 108), world)
+		pBase.Material = Enum.Material.Cobblestone
+		local pPost = makePart("AlphabetGatePost", Vector3.new(2.8, 14, 2.8),
 			Vector3.new(90 + side * 21, 7, -112),
-			Color3.fromRGB(255, 120, 160), world)
+			Color3.fromRGB(116, 84, 56), world)
+		pPost.Material = Enum.Material.Wood
 	end
+	local aBeam = makePart("AlphabetGateBeam", Vector3.new(47, 2.0, 3.2),
+		Vector3.new(90, 14.5, -112), Color3.fromRGB(108, 104, 98), world)
+	aBeam.Material = Enum.Material.Slate
 end
 -- カタカナエリアの地面（北へ横に広げた別の道）。
 -- 本体 x=-20〜200、z=125〜275。入口の通路 x=70〜110、z=110〜125。
 do
 	local theme = V12.THEMES[11]
 	local branch = makePart("KatakanaGround", Vector3.new(220, 1, 150),
-		Vector3.new(90, -0.5, 200), theme.ground, world)
-	branch.Material = theme.material
+		Vector3.new(90, -0.5, 200), Color3.fromRGB(78, 122, 68), world)
+	branch.Material = Enum.Material.LeafyGrass
 	local path = makePart("KatakanaPath", Vector3.new(40, 1, 16),
-		Vector3.new(90, -0.5, 117.5), Color3.fromRGB(255, 240, 200), world)
-	path.Material = Enum.Material.SmoothPlastic
+		Vector3.new(90, -0.5, 117.5), Color3.fromRGB(172, 160, 136), world)
+	path.Material = Enum.Material.Cobblestone
 	for _, side in ipairs({ -1, 1 }) do
-		makePart("KatakanaGatePost", Vector3.new(3, 14, 3),
+		local pBase = makePart("KatakanaGateBase", Vector3.new(4.2, 1.8, 4.2),
+			Vector3.new(90 + side * 21, 0.4, 112),
+			Color3.fromRGB(118, 114, 108), world)
+		pBase.Material = Enum.Material.Cobblestone
+		local pPost = makePart("KatakanaGatePost", Vector3.new(2.8, 14, 2.8),
 			Vector3.new(90 + side * 21, 7, 112),
-			Color3.fromRGB(230, 80, 90), world)
+			Color3.fromRGB(116, 84, 56), world)
+		pPost.Material = Enum.Material.Wood
 	end
-	-- カタカナの飾りブロック（ア・カ・サ・タ・ナ）
-	for i, char in ipairs({ "ア", "カ", "サ", "タ", "ナ" }) do
-		local block = makePart("KatakanaBlock", Vector3.new(6, 6, 6),
-			Vector3.new(-5 + i * 38, 3, 262),
-			Color3.fromHSV((i * 0.17) % 1, 0.55, 1), world)
-		block.CanCollide = false
-		local gui = Instance.new("SurfaceGui")
-		gui.Face = Enum.NormalId.Front
-		gui.Parent = block
-		local label = Instance.new("TextLabel")
-		label.Size = UDim2.new(1, 0, 1, 0)
-		label.BackgroundTransparency = 1
-		label.Font = Enum.Font.SourceSansBold
-		label.TextScaled = true
-		label.TextColor3 = Color3.fromRGB(255, 255, 255)
-		label.Text = char
-		label.Parent = gui
-	end
+	local kBeam = makePart("KatakanaGateBeam", Vector3.new(47, 2.0, 3.2),
+		Vector3.new(90, 14.5, 112), Color3.fromRGB(108, 104, 98), world)
+	kBeam.Material = Enum.Material.Slate
+	-- カタカナの飾りブロックは撤去し、メインエリアのアセット（木・丘）へ統一（v14_asset）
 end
 -- 地面の側面（茶色の土。元のMapの側面の色とスタッズ柄テクスチャ）
 do
 	local dirtColor = Color3.fromRGB(106, 57, 9)
 	local skirts = {
-		{ Vector3.new(1320, 4, 1), Vector3.new(580, -2, 110.5),
+		{ Vector3.new(1935, 4, 1), Vector3.new(887.5, -2, 110.5),
 			Enum.NormalId.Front },
-		{ Vector3.new(1320, 4, 1), Vector3.new(580, -2, -110.5),
+		{ Vector3.new(1935, 4, 1), Vector3.new(887.5, -2, -110.5),
 			Enum.NormalId.Back },
-		{ Vector3.new(1, 4, 220), Vector3.new(1240.5, -2, 0),
+		{ Vector3.new(1, 4, 220), Vector3.new(1855.5, -2, 0),
 			Enum.NormalId.Right },
 		{ Vector3.new(1, 4, 220), Vector3.new(-80.5, -2, 0),
 			Enum.NormalId.Left },
@@ -3554,7 +3603,7 @@ local safeLine = makePart("SafeLine", Vector3.new(1, 0.3, 220),
 safeLine.CanCollide = false
 
 -- マップ外周の見えない壁（琴美のお願い: 外に落ちないように）。
--- 地面（x=-80〜1240、z=-110〜110）のすぐ外側に置くので、
+-- 地面（x=-80〜1855、z=-110〜110）のすぐ外側に置くので、
 -- 基地の拡張や卵・守り手の配置には影響しない。高さ80でジャンプでも越えられない。
 do
 	local function boundaryWall(size, position)
@@ -3567,11 +3616,11 @@ do
 		wall.CastShadow = false
 	end
 	boundaryWall(Vector3.new(2, 80, 224), Vector3.new(-81, 40, 0))
-	boundaryWall(Vector3.new(2, 80, 224), Vector3.new(1241, 40, 0))
+	boundaryWall(Vector3.new(2, 80, 224), Vector3.new(1856, 40, 0))
 	-- 南の壁はアルファベットエリア入口（x=70〜110）だけ開ける
 	boundaryWall(Vector3.new(152, 80, 2), Vector3.new(-6, 40, -111))
-	boundaryWall(Vector3.new(1132, 80, 2), Vector3.new(676, 40, -111))
-	-- アルファベットエリア外周（x=-20〜200、z=-345〜-125）と通路の脇
+	boundaryWall(Vector3.new(1747, 80, 2), Vector3.new(983.5, 40, -111))
+	-- アルファベットエリア外周（x=-20〜200、z=-455〜-125）と通路の脇
 	boundaryWall(Vector3.new(2, 80, 334), Vector3.new(-21, 40, -290))
 	boundaryWall(Vector3.new(2, 80, 334), Vector3.new(201, 40, -290))
 	boundaryWall(Vector3.new(224, 80, 2), Vector3.new(90, 40, -456))
@@ -3581,7 +3630,7 @@ do
 	boundaryWall(Vector3.new(2, 80, 16), Vector3.new(111, 40, -117.5))
 	-- 北の壁はカタカナエリア入口（x=70〜110）だけ開ける
 	boundaryWall(Vector3.new(152, 80, 2), Vector3.new(-6, 40, 111))
-	boundaryWall(Vector3.new(1132, 80, 2), Vector3.new(676, 40, 111))
+	boundaryWall(Vector3.new(1747, 80, 2), Vector3.new(983.5, 40, 111))
 	-- カタカナエリア外周（x=-20〜200、z=125〜275）と通路の脇
 	boundaryWall(Vector3.new(2, 80, 154), Vector3.new(-21, 40, 200))
 	boundaryWall(Vector3.new(2, 80, 154), Vector3.new(201, 40, 200))
@@ -3592,39 +3641,87 @@ do
 	boundaryWall(Vector3.new(2, 80, 16), Vector3.new(111, 40, 117.5))
 end
 
--- 川（2本）と橋。川の中は足が遅くなるので、橋を渡るのが近道
+-- 川（3本）と石造りの西洋風橋（門とトーン統一）。川の中は足が遅くなるので、橋を渡るのが近道
 local RIVERS = {
-	{ x1 = 442, x2 = 468, bridges = { 34, -52 } },
-	{ x1 = 792, x2 = 818, bridges = { -24, 58 } },
-	{ x1 = 1092, x2 = 1118, bridges = { 20, -60 } },
+	{ x1 = 665, x2 = 691, bridges = { 34, -52 } },
+	{ x1 = 1190, x2 = 1216, bridges = { -24, 58 } },
+	{ x1 = 1640, x2 = 1666, bridges = { 20, -60 } },
 }
 for _, river in ipairs(RIVERS) do
 	local width = river.x2 - river.x1
 	local centerX = (river.x1 + river.x2) / 2
 	local water = makePart("River", Vector3.new(width, 0.4, 220),
-		Vector3.new(centerX, 0.1, 0), Color3.fromRGB(70, 150, 240), world)
+		Vector3.new(centerX, 0.1, 0), Color3.fromRGB(48, 114, 156), world)
+	water.Material = Enum.Material.Glass
+	water.Reflectance = 0.16
 	water.CanCollide = false
-	water.Transparency = 0.25
-	-- 両岸の砂地
+	water.Transparency = 0.28
+	-- 両岸の石積みの護岸（門と同じ落ち着いた石色）
 	for _, side in ipairs({ -1, 1 }) do
-		local bank = makePart("Bank", Vector3.new(4, 0.3, 220),
-			Vector3.new(centerX + side * (width / 2 + 2), 0.05, 0),
-			Color3.fromRGB(240, 220, 160), world)
+		local bank = makePart("Bank", Vector3.new(4.5, 0.36, 220),
+			Vector3.new(centerX + side * (width / 2 + 2.25), 0.06, 0),
+			Color3.fromRGB(122, 116, 108), world)
+		bank.Material = Enum.Material.Cobblestone
 		bank.CanCollide = false
+		local curb = makePart("BankCurb", Vector3.new(1.1, 0.55, 220),
+			Vector3.new(centerX + side * (width / 2 + 0.5), 0.2, 0),
+			Color3.fromRGB(92, 88, 82), world)
+		curb.Material = Enum.Material.Slate
+		curb.CanCollide = false
 	end
 	for _, bridgeZ in ipairs(river.bridges) do
-		-- 橋（板と手すり）
-		makePart("Bridge", Vector3.new(width + 8, 0.8, 12),
-			Vector3.new(centerX, 0.7, bridgeZ),
-			Color3.fromRGB(170, 120, 70), world)
+		-- 西洋風の石造りの橋（各エリアの門と同トーン）
+		local deck = makePart("Bridge", Vector3.new(width + 10, 0.9, 12.6),
+			Vector3.new(centerX, 0.72, bridgeZ),
+			Color3.fromRGB(124, 118, 110), world)
+		deck.Material = Enum.Material.Cobblestone
+		local trim = makePart("BridgeTrim", Vector3.new(width + 10.6, 0.45, 13.4),
+			Vector3.new(centerX, 0.42, bridgeZ),
+			Color3.fromRGB(98, 94, 88), world)
+		trim.Material = Enum.Material.Slate
 		for _, side in ipairs({ -1, 1 }) do
-			makePart("BridgeRail", Vector3.new(width + 8, 1.6, 0.6),
-				Vector3.new(centerX, 1.8, bridgeZ + side * 5.7),
-				Color3.fromRGB(130, 85, 45), world)
+			local rail = makePart("BridgeRail", Vector3.new(width + 9, 1.5, 1.0),
+				Vector3.new(centerX, 1.85, bridgeZ + side * 5.8),
+				Color3.fromRGB(118, 112, 104), world)
+			rail.Material = Enum.Material.Cobblestone
+			local railCap = makePart("BridgeRailCap", Vector3.new(width + 9.4, 0.35, 1.35),
+				Vector3.new(centerX, 2.75, bridgeZ + side * 5.8),
+				Color3.fromRGB(142, 136, 126), world)
+			railCap.Material = Enum.Material.Slate
+			-- 両端と中央の石柱（門の柱と同じ質感）
+			for _, px in ipairs({ river.x1 - 3.6, centerX, river.x2 + 3.6 }) do
+				local pBase = makePart("BridgePillarBase", Vector3.new(2.1, 0.8, 2.1),
+					Vector3.new(px, 1.35, bridgeZ + side * 5.8),
+					Color3.fromRGB(98, 94, 88), world)
+				pBase.Material = Enum.Material.Slate
+				local pCol = makePart("BridgePillar", Vector3.new(1.6, 2.8, 1.6),
+					Vector3.new(px, 2.65, bridgeZ + side * 5.8),
+					Color3.fromRGB(124, 118, 110), world)
+				pCol.Material = Enum.Material.Cobblestone
+				local pCap = makePart("BridgePillarCap", Vector3.new(2.1, 0.45, 2.1),
+					Vector3.new(px, 4.15, bridgeZ + side * 5.8),
+					Color3.fromRGB(142, 136, 126), world)
+				pCap.Material = Enum.Material.Slate
+			end
 		end
-		local sign = makePart("BridgeSign", Vector3.new(1, 7, 1),
-			Vector3.new(river.x1 - 6, 3.5, bridgeZ + 9),
-			Color3.fromRGB(139, 69, 19), world)
+		-- 橋のたもとの石灯籠風ボラード（道しるべ）
+		local postBase = makePart("BridgeSignBase", Vector3.new(2.0, 0.8, 2.0),
+			Vector3.new(river.x1 - 6.5, 0.4, bridgeZ + 8.5),
+			Color3.fromRGB(98, 94, 88), world)
+		postBase.Material = Enum.Material.Slate
+		local sign = makePart("BridgeSign", Vector3.new(1.2, 4.2, 1.2),
+			Vector3.new(river.x1 - 6.5, 2.9, bridgeZ + 8.5),
+			Color3.fromRGB(124, 118, 110), world)
+		sign.Material = Enum.Material.Cobblestone
+		local lamp = makePart("BridgeSignLamp", Vector3.new(1.4, 0.9, 1.4),
+			Vector3.new(river.x1 - 6.5, 5.4, bridgeZ + 8.5),
+			Color3.fromRGB(255, 224, 158), world)
+		lamp.Material = Enum.Material.Neon
+		local light = Instance.new("PointLight")
+		light.Color = Color3.fromRGB(255, 208, 132)
+		light.Range = 22
+		light.Brightness = 1.2
+		light.Parent = lamp
 	end
 end
 
@@ -3645,8 +3742,8 @@ end
 
 -- 木・岩・花などの景色と障害物（巣や川の近くは避ける）
 local HIDDEN_CENTERS = {
-	{ x = 420, z = -88 }, { x = 660, z = 88 },
-	{ x = 960, z = -86 }, { x = 1175, z = 92 },
+	{ x = 625, z = -88 }, { x = 660, z = 88 },
+	{ x = 1435, z = -86 }, { x = 1758, z = 94 },
 }
 -- v9: 配置は全部固定。地形を覚えることが技量になる。
 -- エリアごとに巣1つ（卵5個）＋散らした卵5個、草むら3か所、
@@ -3657,9 +3754,9 @@ local grassPatches = {} -- {x, z, r} 隠れられる草むら
 local hills = {} -- {x, z, r, rMid, rTop, h} 固定配置の丘（起伏）
 local zoneLayouts = {}
 local SCATTER_OFFSETS = {
-	{ -48, -62 }, { -34, 58 }, { 38, -48 }, { 50, 34 }, { -6, 82 },
+	{ -72, -62 }, { -51, 58 }, { 57, -48 }, { 75, 34 }, { -9, 82 },
 }
-local GRASS_OFFSETS = { { -58, 18 }, { 24, 66 }, { 58, -78 } }
+local GRASS_OFFSETS = { { -87, 18 }, { 36, 66 }, { 87, -78 } }
 for zoneIndex, zone in ipairs(ZONES) do
 	local flip = (zoneIndex % 2 == 0) and -1 or 1
 	local zoneZ = zone.z or 0 -- アルファベットだけ南
@@ -3686,8 +3783,9 @@ for zoneIndex, zone in ipairs(ZONES) do
 	end
 	-- 丘2つ（大きい丘＋小さい丘）。配置は固定＝覚えられる。
 	-- 川・門・隠し卵に重なるエリアだけ小さい丘の位置をずらす。
+	-- v14_asset: 丘のサイズを半分程度に縮小（頂上の卵高さ egg.y = bigHill.h は自動追従）
 	local bigHill = { x = zone.x + 16, z = zoneZ - 30 * flip * zScale,
-		r = 20, rMid = 15, rTop = 10, h = 7.5, zoneIndex = zoneIndex }
+		r = 10, rMid = 7.5, rTop = 5, h = 3.8, zoneIndex = zoneIndex }
 	local smallOffset = { -42, -18 }
 	if zoneIndex == 6 then
 		smallOffset = { 40, -58 } -- 川(792-818)を避ける
@@ -3696,16 +3794,18 @@ for zoneIndex, zone in ipairs(ZONES) do
 	end
 	local smallHill = { x = zone.x + smallOffset[1],
 		z = zoneZ + smallOffset[2] * flip * zScale,
-		r = 16, rMid = 11.5, rTop = 7, h = 5, zoneIndex = zoneIndex }
+		r = 8, rMid = 5.8, rTop = 3.5, h = 2.5, zoneIndex = zoneIndex }
 	layout.hills = { bigHill, smallHill }
 	table.insert(hills, bigHill)
 	table.insert(hills, smallHill)
-	-- 散らした卵のうち1個は大きい丘のてっぺんに置く（登る理由）
+	-- v14_asset: 元の丘を廃止したため、頂上の卵は通常の地面高さへ戻す（空中浮遊防止）
+	--[[
 	for _, egg in ipairs(layout.eggs) do
 		if not egg.inNest and egg.x == zone.x + 38 then
 			egg.x, egg.z, egg.y = bigHill.x, bigHill.z, bigHill.h
 		end
 	end
+	]]
 	zoneLayouts[zoneIndex] = layout
 end
 local nestPositions = {}
@@ -4014,9 +4114,11 @@ do
 	end
 	local function movePitClue(pit)
 		if pit.disc then
-			pit.disc.CFrame = CFrame.new(pit.x, 0.12, pit.z)
+			pit.disc.CFrame = CFrame.new(pit.x, 0.08, pit.z)
 				* CFrame.Angles(0, 0, math.rad(90))
-			pit.disc.Color = themeOf(pit.x, pit.z).pit
+			local pitTheme = themeOf(pit.x, pit.z)
+			pit.disc.Color = pitTheme.ground:Lerp(Color3.new(0, 0, 0), 0.05)
+			pit.disc.Material = pitTheme.material
 		end
 		if pit.pebbles then
 			for i, pebble in ipairs(pit.pebbles) do
@@ -4062,6 +4164,8 @@ local function scatter(count, makeOne)
 	end
 end
 
+-- 既存の自動生成木は ServerStorage.Assets の木へ統一したため生成停止（v14_asset）
+--[[
 scatter(140, function(x, z) -- 木（幹はぶつかる、葉はぶつからない）
 	table.insert(obstacles, { x = x, z = z, r = 1.4 })
 	local trunkHeight = rng:NextNumber(5, 8)
@@ -4080,7 +4184,10 @@ scatter(140, function(x, z) -- 木（幹はぶつかる、葉はぶつからな�
 	leaves.CanCollide = false
 	leaves.Parent = world
 end)
+]]
 
+-- 不要装飾のため一時停止（v14_asset）
+--[[
 scatter(60, function(x, z) -- 岩（ぶつかる。隠れる・回り込む駆け引き用）
 	table.insert(obstacles, { x = x, z = z, r = 3.6 })
 	local rock = Instance.new("Part")
@@ -4094,7 +4201,10 @@ scatter(60, function(x, z) -- 岩（ぶつかる。隠れる・回り込む駆�
 	rock.Anchored = true
 	rock.Parent = world
 end)
+]]
 
+-- 不要装飾のため一時停止（v14_asset: Flower）
+--[[
 scatter(180, function(x, z) -- 花（飾り）
 	local flower = Instance.new("Part")
 	flower.Name = "Flower"
@@ -4113,7 +4223,10 @@ scatter(180, function(x, z) -- 花（飾り）
 	flower.CanCollide = false
 	flower.Parent = world
 end)
+]]
 
+-- 不要装飾のため一時停止（v14_asset: Mountain / Cloud）
+--[[
 -- 遠くの山と雲（飾り）
 for i = 1, 20 do
 	local mountain = Instance.new("Part")
@@ -4141,6 +4254,7 @@ for i = 1, 16 do
 	cloud.CanCollide = false
 	cloud.Parent = world
 end
+]]
 
 -- 落とし穴の手がかり（注意すれば分かる程度）。
 -- 周囲より少し茶色く沈んだ円と、縁に転がる小石。穴そのものは見えない。
@@ -4148,43 +4262,24 @@ do
 	local pitRng = Random.new(20261228)
 	for _, pit in ipairs(V12.PITS) do
 		local disc = Instance.new("Part")
+		local pitTheme = themeOf(pit.x, pit.z)
 		disc.Name = "PitClue"
 		disc.Shape = Enum.PartType.Cylinder
 		disc.Size = Vector3.new(0.3, 11, 11)
-		disc.CFrame = CFrame.new(pit.x, 0.12, pit.z)
+		disc.CFrame = CFrame.new(pit.x, 0.08, pit.z)
 			* CFrame.Angles(0, 0, math.rad(90))
-		disc.Color = themeOf(pit.x, pit.z).pit
+		disc.Color = pitTheme.ground:Lerp(Color3.new(0, 0, 0), 0.05)
+		disc.Material = pitTheme.material
 		pit.disc = disc -- 夜明けの移動で一緒に動かす
 		pit.pebbles = {}
-		disc.Transparency = 0.35
+		disc.Transparency = 0.45
 		disc.Anchored = true
 		disc.CanCollide = false
 		disc.CanTouch = false
 		disc.CanQuery = false
 		disc.CastShadow = false
 		disc.Parent = world
-		-- 縁の小石（不揃いに数個）
-		for i = 1, 6 do
-			local angle = (i / 6) * math.pi * 2
-				+ pitRng:NextNumber(-0.3, 0.3)
-			local dist = pitRng:NextNumber(5.2, 6.4)
-			local pebble = Instance.new("Part")
-			pebble.Name = "PitPebble"
-			pebble.Shape = Enum.PartType.Ball
-			local size = pitRng:NextNumber(0.7, 1.3)
-			pebble.Size = Vector3.new(size, size * 0.7, size)
-			pebble.Position = Vector3.new(
-				pit.x + math.cos(angle) * dist, 0.25,
-				pit.z + math.sin(angle) * dist)
-			pebble.Color = Color3.fromRGB(150, 138, 120)
-			pebble.Anchored = true
-			pebble.CanCollide = false
-			pebble.CanTouch = false
-			pebble.CanQuery = false
-			pebble.CastShadow = false
-			pebble.Parent = world
-			table.insert(pit.pebbles, pebble)
-		end
+		-- v14_asset: 周囲の丸い小石（PitPebble）は削除し、地面の色に限りなく近づける
 	end
 end
 
@@ -4253,16 +4348,30 @@ do
 			if length > 4 then
 				-- 高さ14: 走りながらのジャンプ（自動ジャンプ含む）では
 				-- 飛び越えられない。近くの小さい丘（高さ5）から跳んでも届かない
-				makePart("NarrowWall",
-					Vector3.new(2.2, V12.WALL_HEIGHT, length),
-					Vector3.new(wallX, V12.WALL_HEIGHT / 2,
+				-- v14_asset: 周囲の地形に合う素材・色に調整（浮いて見えないように）
+				local wStyles = {
+					[1] = { mat = Enum.Material.Cobblestone, col = Color3.fromRGB(112, 118, 96), cap = Color3.fromRGB(92, 108, 78) },
+					[2] = { mat = Enum.Material.Rock,        col = Color3.fromRGB(88, 96, 78),   cap = Color3.fromRGB(68, 86, 62) },
+					[3] = { mat = Enum.Material.Sandstone,   col = Color3.fromRGB(196, 178, 136),cap = Color3.fromRGB(170, 152, 112) },
+					[4] = { mat = Enum.Material.Sandstone,   col = Color3.fromRGB(184, 140, 88), cap = Color3.fromRGB(156, 114, 68) },
+					[5] = { mat = Enum.Material.Slate,       col = Color3.fromRGB(82, 84, 92),   cap = Color3.fromRGB(64, 66, 74) },
+					[6] = { mat = Enum.Material.Snow,        col = Color3.fromRGB(214, 224, 236),cap = Color3.fromRGB(176, 206, 228) },
+					[7] = { mat = Enum.Material.Basalt,      col = Color3.fromRGB(64, 48, 44),   cap = Color3.fromRGB(92, 54, 42) },
+					[8] = { mat = Enum.Material.Slate,       col = Color3.fromRGB(86, 72, 122),  cap = Color3.fromRGB(66, 54, 98) },
+				}
+				local ws = wStyles[zoneIndex] or { mat = Enum.Material.Cobblestone, col = Color3.fromRGB(132, 126, 118), cap = Color3.fromRGB(108, 102, 94) }
+				local wallPart = makePart("NarrowWall",
+					Vector3.new(2.2, V12.WALL_HEIGHT + 1, length),
+					Vector3.new(wallX, (V12.WALL_HEIGHT - 1) / 2,
 						(seg.z1 + seg.z2) / 2),
-					Color3.fromRGB(150, 140, 130), world)
+					ws.col, world)
+				wallPart.Material = ws.mat
 				-- 笠石（少し張り出した天端。登り切ったときの足場にもなる）
-				makePart("NarrowWallCap", Vector3.new(3, 0.8, length),
+				local capPart = makePart("NarrowWallCap", Vector3.new(3, 0.8, length),
 					Vector3.new(wallX, V12.WALL_HEIGHT + 0.4,
 						(seg.z1 + seg.z2) / 2),
-					Color3.fromRGB(128, 118, 108), world)
+					ws.cap, world)
+				capPart.Material = ws.mat
 				for z = seg.z1 + 2, seg.z2 - 2, 4 do
 					table.insert(obstacles, { x = wallX, z = z, r = 2.2 })
 				end
@@ -4282,6 +4391,8 @@ do
 			vine.Material = Enum.Material.Wood
 			vine.Anchored = true
 			vine.Parent = world
+			-- 不要装飾のため一時停止（v14_asset: WallVineLeaf ※登れるツタ本体 WallVine は維持）
+			--[[
 			-- 葉っぱ（飾り。ぶつからない）
 			for i, leafY in ipairs({ 2, 5, 8, 11, 13.5 }) do
 				local leaf = Instance.new("Part")
@@ -4299,6 +4410,7 @@ do
 				leaf.CanQuery = false
 				leaf.Parent = world
 			end
+			]]
 		end
 		-- 隙間の目印に小さな石を2つ
 		for _, side in ipairs({ -1, 1 }) do
@@ -4368,6 +4480,8 @@ do
 			part.BottomSurface = Enum.SurfaceType.Smooth
 			part.Parent = world
 		end
+		-- 不要装飾のため一時停止（v14_asset: HillFlower）
+		--[[
 		-- てっぺんに小さな花を散らす（目印）
 		for i = 1, 6 do
 			local angle = math.rad(i * 60 + hill.zoneIndex * 20)
@@ -4390,6 +4504,7 @@ do
 			flower.CanCollide = false
 			flower.Parent = world
 		end
+		]]
 		-- 坂道は西（逃げる方向）と、エリアごとに南北交互
 		local flip = (hill.zoneIndex % 2 == 0) and -1 or 1
 		makeRamp(hill, Vector3.new(-1, 0, 0), baseColor)
@@ -4397,8 +4512,9 @@ do
 	end
 end
 
--- 取り込んだアセットの木（ImportedAssets）の幹は守り手の障害物にする。
--- 位置は convert_assets.py の配置と合わせること。
+-- 取り込んだアセットの木（ImportedAssets）は ServerStorage.Assets の木へ統一したため、
+-- 旧木の障害物登録を停止（v14_asset）。
+--[[
 do
 	for _, pos in ipairs({
 		{ 240, -96 }, { 390, 96 }, { 540, -96 }, { 690, 96 },
@@ -4407,6 +4523,7 @@ do
 		table.insert(obstacles, { x = pos[1], z = pos[2], r = 2.5 })
 	end
 end
+]]
 
 -- ===== エリアごとの飾り（テーマ小物）=====
 -- サボテン・雪だるま・サンゴ・光る結晶など。配置は固定シードで決め、
@@ -4499,6 +4616,8 @@ do
 	end
 
 	-- 1 草原: 茂みと花の集まり
+	-- 不要装飾のため一時停止（v14_asset: Bush）
+	--[[
 	place(1, 5, 15, function(x, z, r)
 		local size = r:NextNumber(3.5, 5)
 		ball("Bush", Vector3.new(size, size * 0.75, size),
@@ -4506,6 +4625,9 @@ do
 			Color3.fromRGB(52, 150, 62), true)
 		solid(x, z, size * 0.45)
 	end)
+	]]
+	-- 不要装飾のため一時停止（v14_asset）
+	--[[
 	place(1, 7, 13, function(x, z, r)
 		for i = 1, 4 do
 			ball("FlowerCluster", Vector3.new(0.9, 0.9, 0.9),
@@ -4514,8 +4636,11 @@ do
 				Color3.fromHSV(r:NextNumber(), 0.65, 1), false)
 		end
 	end)
+	]]
 
 	-- 2 森林: 木を多めに・倒木・きのこ
+	-- 既存の森林の木は ServerStorage.Assets の木へ統一したため生成停止（v14_asset）
+	--[[
 	place(2, 14, 14, function(x, z, r)
 		local height = r:NextNumber(7, 11)
 		post("ForestTrunk", height, 1.9, Vector3.new(x, height / 2, z),
@@ -4532,6 +4657,7 @@ do
 		end
 		solid(x, z, 1.8)
 	end)
+	]]
 	place(2, 4, 14, function(x, z, r)
 		local log = prop("FallenLog", Enum.PartType.Cylinder,
 			Vector3.new(r:NextNumber(7, 10), 1.8, 1.8),
@@ -4540,6 +4666,8 @@ do
 			* CFrame.Angles(0, r:NextNumber(0, math.pi), math.rad(90))
 		solid(x, z, 2.4)
 	end)
+	-- 不要装飾のため一時停止（v14_asset）
+	--[[
 	place(2, 8, 12, function(x, z, r)
 		post("MushroomStem", 1.1, 0.7, Vector3.new(x, 0.55, z),
 			Color3.fromRGB(245, 238, 220), false)
@@ -4548,8 +4676,11 @@ do
 			Color3.fromRGB(220, 70, 60):Lerp(
 				Color3.fromRGB(255, 170, 90), r:NextNumber()), false)
 	end)
+	]]
 
 	-- 3 海岸: ヤシの木・貝殻・ヒトデ
+	-- 既存のヤシの木は ServerStorage.Assets の木へ統一したため生成停止（v14_asset）
+	--[[
 	place(3, 5, 15, function(x, z, r)
 		local height = r:NextNumber(9, 12)
 		local lean = r:NextNumber(-1.6, 1.6)
@@ -4569,6 +4700,7 @@ do
 		end
 		solid(x, z, 1.4)
 	end)
+	]]
 	place(3, 9, 12, function(x, z, r)
 		ball("Shell", Vector3.new(1.5, 0.6, 1.2),
 			Vector3.new(x, 0.3, z),
@@ -4665,6 +4797,8 @@ do
 		end
 		solid(x, z, 1.5)
 	end)
+	-- 不要装飾のため一時停止（v14_asset）
+	--[[
 	place(5, 7, 12, function(x, z, r)
 		post("GlowMushroomStem", 1, 0.6, Vector3.new(x, 0.5, z),
 			Color3.fromRGB(230, 240, 240), false)
@@ -4673,6 +4807,7 @@ do
 			Color3.fromRGB(110, 235, 220), false)
 		cap.Material = Enum.Material.Neon
 	end)
+	]]
 
 	-- 6 雪: 雪だるま・氷の塊・雪の木
 	place(6, 4, 15, function(x, z, r)
@@ -4687,6 +4822,8 @@ do
 		nose.CanCollide = false
 		solid(x, z, 1.9)
 	end)
+	-- 不要装飾のため一時停止（v14_asset）
+	--[[
 	place(6, 6, 14, function(x, z, r)
 		local size = r:NextNumber(2.6, 4.2)
 		local ice = prop("IceBlock", nil,
@@ -4697,6 +4834,9 @@ do
 		ice.Transparency = 0.3
 		solid(x, z, size * 0.5)
 	end)
+	]]
+	-- 既存の雪の木は ServerStorage.Assets の木へ統一したため生成停止（v14_asset）
+	--[[
 	place(6, 4, 15, function(x, z, r)
 		post("SnowTreeTrunk", 4, 1.2, Vector3.new(x, 2, z),
 			Color3.fromRGB(96, 66, 44), true)
@@ -4705,6 +4845,7 @@ do
 			Color3.fromRGB(226, 242, 250), false)
 		solid(x, z, 1.4)
 	end)
+	]]
 
 	-- 7 火山: 黒い岩・溶岩のひび
 	place(7, 6, 15, function(x, z, r)
@@ -4741,6 +4882,8 @@ do
 		end
 		solid(x, z, 1.8)
 	end)
+	-- 不要装飾のため一時停止（v14_asset: FloatingRock）
+	--[[
 	place(8, 6, 13, function(x, z, r)
 		local size = r:NextNumber(3, 5.5)
 		local rock = ball("FloatingRock",
@@ -4749,6 +4892,7 @@ do
 			Color3.fromRGB(104, 88, 146), false)
 		rock.CastShadow = false
 	end)
+	]]
 	place(8, 18, 11, function(x, z, r)
 		local star = prop("StarDust", Enum.PartType.Cylinder,
 			Vector3.new(0.18, 1.1, 1.1), Vector3.new(x, 0.14, z),
@@ -4766,7 +4910,8 @@ do
 		mist.Transparency = 0.84
 		mist.CastShadow = false
 	end)
-	-- 9 アルファベット: 色とりどりの文字ブロック（A〜Zの飾り）
+	-- 9 アルファベット: 文字ブロックは撤去し、メインエリアのアセット（木・丘）へ統一（v14_asset）
+	--[[
 	do
 		local letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 		for i = 1, 26 do
@@ -4797,6 +4942,7 @@ do
 			solid(x, z, 4.2)
 		end
 	end
+	]]
 end
 
 -- ===== 基地（4つ、安全地帯の中）=====
@@ -4932,9 +5078,9 @@ local SHOP_DEFS = {
 	{ kind = "wall", icon = "🪨", name = "石板の壁を広げる",
 		desc = "飾れる石板が増える" },
 	{ kind = "second", icon = "🏠", name = "二階建て",
-		desc = "基地に二階が建って、文字を12個多く置ける（四字熟語・ことわざを完成させると無料）" },
+		desc = "基地に二階が建って、文字を12個多く置ける（四字熟語・ことわざ初完成で無料／※今持っている文字・石板はすべて消費、図鑑は残る）" },
 	{ kind = "third", icon = "🏯", name = "三階建て",
-		desc = "二階の上に三階が建って、文字をさらに12個置ける" },
+		desc = "二階の上に三階が建って、文字をさらに12個置ける（※今持っている文字・石板はすべて消費、図鑑は残る）" },
 	{ kind = "dragon", icon = "🐉", name = "金の龍像",
 		desc = "基地に置く金の像。段階で豪華に" },
 	{ kind = "bell", icon = "🔔", name = "黄金の空を呼ぶ鈴",
@@ -5130,7 +5276,7 @@ local function updateMachineLabels(base)
 	if not treadmill then
 		return
 	end
-	treadmill.monitorText.Text = "マシン Lv" .. machineLevel
+	treadmill.monitorText.Text = "上限解放マシン Lv" .. machineLevel
 		.. "\n効率 " .. MACHINE_MULT[machineLevel] .. "倍"
 	-- グレードごとの色: Lv1灰色+赤 / Lv2青 / Lv3緑 / Lv4紫 / Lv5金 / Lv6白金 / Lv7虹色っぽい赤紫
 	local styles = {
@@ -5677,15 +5823,17 @@ local function applyBaseDecor(base)
 	model.Parent = base.model
 	base.floorModel = model
 	local color = BASE_COLORS[base.index]
-	local wood = Color3.fromRGB(150, 110, 80)
-	local stairColor = Color3.fromRGB(160, 120, 85)
+	local wood = Color3.fromRGB(116, 84, 56)
+	local stairColor = Color3.fromRGB(132, 98, 66)
 	local roofY = 18.4
 
 	-- 床の板（x1〜x2、z1〜z2、上面が yTop）
 	local function slab(name, x1, x2, z1, z2, yTop)
-		return makePart(name, Vector3.new(x2 - x1, 1, z2 - z1),
+		local p = makePart(name, Vector3.new(x2 - x1, 1, z2 - z1),
 			base.center + Vector3.new((x1 + x2) / 2, yTop - 0.5,
 				(z1 + z2) / 2), color, model)
+		p.Material = Enum.Material.WoodPlanks
+		return p
 	end
 	-- 手すり（軸に平行な直線だけ）。yTop は立っている床の上面
 	local function rail(x1, z1, x2, z2, yTop)
@@ -6127,15 +6275,111 @@ local function spawnNestEgg(nest)
 		scale = math.max(scale, 1.1)
 	end
 	nest.eggScale = scale
+	-- エッグを「文字の入った本」風の見た目に変更（門側が表紙になる向き・基地でも再利用可能）
+	function V12.decorateBookPart(egg, baseColor, scale, isGolden)
+		local function addBookDeco(name, size, relOffset, color, material)
+			local p = Instance.new("Part")
+			p.Name = name
+			p.Size = size
+			p.Color = color
+			p.Material = material
+			p.Anchored = false
+			p.CanCollide = false
+			p.CanQuery = false
+			p.CanTouch = false
+			p.Massless = true
+			p.CastShadow = false
+			p.CFrame = egg.CFrame * CFrame.new(relOffset)
+			local wc = Instance.new("WeldConstraint")
+			wc.Part0 = egg
+			wc.Part1 = p
+			wc.Parent = p
+			p.Parent = egg
+			return p
+		end
+		local bw, bh, bd = 2.8 * scale, 3.6 * scale, 0.95 * scale
+		local spineCol = Color3.new(
+			math.clamp(baseColor.R * 0.62, 0, 1),
+			math.clamp(baseColor.G * 0.62, 0, 1),
+			math.clamp(baseColor.B * 0.62, 0, 1)
+		)
+		local goldCol = isGolden and Color3.fromRGB(255, 240, 140) or Color3.fromRGB(218, 182, 92)
+		-- 背表紙
+		addBookDeco("BookSpine", Vector3.new(0.45 * scale, bh * 1.01, bd * 1.04),
+			Vector3.new(-bw * 0.48, 0, 0), isGolden and goldCol or spineCol, Enum.Material.Leather)
+		-- クリーム色のページ束
+		addBookDeco("BookPages", Vector3.new(bw * 0.9, bh * 0.92, bd * 0.72),
+			Vector3.new(0.16 * scale, 0, 0), Color3.fromRGB(246, 238, 214), Enum.Material.SmoothPlastic)
+		-- 上下の金縁バンド
+		addBookDeco("BookTrimTop", Vector3.new(bw * 0.96, 0.16 * scale, bd * 1.05),
+			Vector3.new(0, bh * 0.36, 0), goldCol, Enum.Material.Metal)
+		addBookDeco("BookTrimBottom", Vector3.new(bw * 0.96, 0.16 * scale, bd * 1.05),
+			Vector3.new(0, -bh * 0.36, 0), goldCol, Enum.Material.Metal)
+		-- 表紙・裏表紙に浮かぶ「文字」モチーフ（中身はネタバレしない）
+		for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
+			local sg = Instance.new("SurfaceGui")
+			sg.Name = "BookGlyphGui"
+			sg.Face = face
+			sg.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+			sg.PixelsPerStud = 36
+			sg.AlwaysOnTop = false
+			sg.Parent = egg
+			local lbl = Instance.new("TextLabel")
+			lbl.Size = UDim2.new(1, 0, 1, 0)
+			lbl.BackgroundTransparency = 1
+			lbl.Font = Enum.Font.Antique
+			lbl.TextScaled = true
+			lbl.Text = isGolden and "秘" or "文"
+			lbl.TextColor3 = goldCol
+			lbl.TextStrokeColor3 = Color3.fromRGB(45, 32, 18)
+			lbl.TextStrokeTransparency = 0.35
+			lbl.Parent = sg
+		end
+	end
 	local egg = Instance.new("Part")
 	egg.Name = "Egg"
-	egg.Shape = Enum.PartType.Ball
-	egg.Size = Vector3.new(3.5 * scale, 4.5 * scale, 3.5 * scale)
+	egg.Shape = Enum.PartType.Block
+	local bw, bh, bd = 2.8 * scale, 3.6 * scale, 0.95 * scale
+	egg.Size = Vector3.new(bw, bh, bd)
 	egg.Color = def.color
+	egg.Material = def.golden and Enum.Material.Neon or Enum.Material.Leather
 	egg.Anchored = true
 	egg.CanCollide = false
-	egg.Position = def.position + Vector3.new(0, 2.5 * scale, 0)
+	-- ゲート（門・西側 -X）が表紙になる向きに配置
+	egg.CFrame = CFrame.new(def.position + Vector3.new(0, 2.35 * scale, 0))
+		* CFrame.Angles(0, math.rad(90), math.rad(-6))
 	egg.Parent = world
+	V12.decorateBookPart(egg, def.color, scale, def.golden)
+	-- 巣の周囲に TallGrass をランダムな向きで囲うように配置
+	if not nest.grassRingBuilt and not def.golden then
+		nest.grassRingBuilt = true
+		local t, zIdx = themeOf(def.position.X, def.position.Z)
+		local baseBlade = (t and t.blade) or Color3.fromRGB(45, 160, 60)
+		local nestGrassRng = Random.new()
+		local blades = 10
+		for ti = 1, blades do
+			local ang = (ti / blades) * math.pi * 2 + nestGrassRng:NextNumber(-0.18, 0.18)
+			local dist = nestGrassRng:NextNumber(4.2, 5.4)
+			local h = nestGrassRng:NextNumber(4.5, 6.8)
+			local blade = Instance.new("WedgePart")
+			blade.Name = "TallGrass"
+			blade.Size = Vector3.new(1.1, h, 2.2)
+			blade.CFrame = CFrame.new(
+				def.position.X + math.cos(ang) * dist,
+				def.position.Y + h / 2,
+				def.position.Z + math.sin(ang) * dist
+			) * CFrame.Angles(0, nestGrassRng:NextNumber(0, math.pi * 2), 0)
+			blade.Color = baseBlade:Lerp(Color3.fromRGB(255, 255, 255), nestGrassRng:NextNumber(0, 0.2))
+			if zIdx == 8 then
+				blade.Material = Enum.Material.Neon -- 最果ての光る草
+			end
+			blade.Anchored = true
+			blade.CanCollide = false
+			blade.CanQuery = false
+			blade.CanTouch = false
+			blade.Parent = world
+		end
+	end
 	if def.golden then -- 金の卵は強く光る（遠くからでも分かる）
 		egg.Material = Enum.Material.Neon
 		egg.Color = Color3.fromRGB(255, 205, 40)
@@ -6230,7 +6474,7 @@ local function addNest(def)
 			chargeMult = 1.6 + 0.08 * (tier - 1),      -- 突進の速度倍率
 			windupTime = 0.9 - 0.06 * (tier - 1),      -- 予備動作
 			stunTime = 4.5 - 0.4 * (tier - 1),         -- 気絶
-			catchRadius = 4.2 + 0.25 * (tier - 1),
+			catchRadius = 3.1 + 0.15 * (tier - 1),
 			grassLoseDist = 10 + 1.2 * (tier - 1),     -- 草むらで見失う距離
 			searchTime = 1.5 + 0.3 * (tier - 1),
 			kind = def.guardKind,
@@ -6282,10 +6526,13 @@ local function featherTrail(points)
 end
 
 for zoneIndex, zone in ipairs(ZONES) do
+	-- 不要装飾のため一時停止（v14_asset: ZoneSign）
+	--[[
 	-- エリアの看板（場所だけ。中身は書かない）
 	local sign = makePart("ZoneSign", Vector3.new(2, 16, 2),
 		Vector3.new(zone.x - 32, 8, (zone.z or 0) - 96),
 		Color3.fromRGB(139, 69, 19), world)
+	]]
 
 	-- エリア内の全グループを合算した候補（重複除去）
 	local candidates, seen = {}, {}
@@ -6330,14 +6577,15 @@ end
 -- ===== 隠し卵（4か所）=====
 -- 木の上: はしご（トラス）を登る。降りれば一気に逃げられる
 do
-	local base = Vector3.new(420, 0, -88)
+	local base = Vector3.new(625, 0, -88)
 	local trunk = Instance.new("Part")
 	trunk.Name = "BigTreeTrunk"
 	trunk.Shape = Enum.PartType.Cylinder
 	trunk.Size = Vector3.new(19, 5.5, 5.5)
 	trunk.CFrame = CFrame.new(base + Vector3.new(0, 9.5, 0))
 		* CFrame.Angles(0, 0, math.rad(90))
-	trunk.Color = Color3.fromRGB(105, 70, 40)
+	trunk.Color = Color3.fromRGB(86, 58, 36)
+	trunk.Material = Enum.Material.Wood
 	trunk.Anchored = true
 	trunk.Parent = world
 	local platform = Instance.new("Part")
@@ -6346,20 +6594,28 @@ do
 	platform.Size = Vector3.new(2, 21, 21)
 	platform.CFrame = CFrame.new(base + Vector3.new(0, 17, 0))
 		* CFrame.Angles(0, 0, math.rad(90))
-	platform.Color = Color3.fromRGB(140, 100, 60)
+	platform.Color = Color3.fromRGB(116, 82, 52)
+	platform.Material = Enum.Material.WoodPlanks
 	platform.Anchored = true
 	platform.Parent = world
-	for _, offset in ipairs({
-		Vector3.new(0, 25, 0), Vector3.new(-8, 22, -5),
-		Vector3.new(8, 22, 5), Vector3.new(6, 23, -7),
-		Vector3.new(-7, 23, 7),
-	}) do
+	local canopyDefs = {
+		{ off = Vector3.new(0, 26.5, 0),    sz = Vector3.new(17, 10.5, 16), col = Color3.fromRGB(48, 108, 52), mat = Enum.Material.LeafyGrass, rot = Vector3.new(0.08, 0.2, -0.05) },
+		{ off = Vector3.new(-8.5, 22.8, -5),sz = Vector3.new(14, 9.2, 12),  col = Color3.fromRGB(38, 92, 46),  mat = Enum.Material.LeafyGrass, rot = Vector3.new(-0.1, 0.7, 0.08) },
+		{ off = Vector3.new(8.2, 23.0, 5.2),sz = Vector3.new(13.5, 8.8, 14),col = Color3.fromRGB(56, 118, 56), mat = Enum.Material.Grass,      rot = Vector3.new(0.06, -0.5, -0.08) },
+		{ off = Vector3.new(6.8, 23.8, -7), sz = Vector3.new(13, 8.5, 11.5),col = Color3.fromRGB(44, 100, 48), mat = Enum.Material.LeafyGrass, rot = Vector3.new(-0.08, 1.1, 0.06) },
+		{ off = Vector3.new(-7.5, 23.5, 7), sz = Vector3.new(14.5, 9.0, 13),col = Color3.fromRGB(64, 126, 58), mat = Enum.Material.Grass,      rot = Vector3.new(0.05, -0.9, 0.05) },
+		{ off = Vector3.new(0.5, 29.2, -1), sz = Vector3.new(11.5, 7.2, 11),col = Color3.fromRGB(72, 134, 62), mat = Enum.Material.Grass,      rot = Vector3.new(0.04, 0.4, -0.04) },
+		{ off = Vector3.new(-4, 21.8, -9),  sz = Vector3.new(10.5, 7.0, 10),col = Color3.fromRGB(36, 86, 44),  mat = Enum.Material.LeafyGrass, rot = Vector3.new(0.1, 0.3, 0.05) },
+		{ off = Vector3.new(4.5, 22.0, 9.2),sz = Vector3.new(10.8, 7.2, 10),col = Color3.fromRGB(50, 112, 54), mat = Enum.Material.LeafyGrass, rot = Vector3.new(-0.06, -0.4, -0.06) },
+	}
+	for _, cd in ipairs(canopyDefs) do
 		local leaves = Instance.new("Part")
 		leaves.Name = "BigTreeLeaves"
 		leaves.Shape = Enum.PartType.Ball
-		leaves.Size = Vector3.new(15, 12, 15)
-		leaves.Position = base + offset
-		leaves.Color = Color3.fromRGB(45, 140, 60)
+		leaves.Size = cd.sz
+		leaves.CFrame = CFrame.new(base + cd.off) * CFrame.Angles(cd.rot.X, cd.rot.Y, cd.rot.Z)
+		leaves.Color = cd.col
+		leaves.Material = cd.mat
 		leaves.Anchored = true
 		leaves.CanCollide = false
 		leaves.Parent = world
@@ -6368,7 +6624,8 @@ do
 	ladder.Name = "TreeLadder"
 	ladder.Size = Vector3.new(2, 18, 2)
 	ladder.Position = base + Vector3.new(0, 9, 11.5)
-	ladder.Color = Color3.fromRGB(150, 110, 65)
+	ladder.Color = Color3.fromRGB(132, 94, 56)
+	ladder.Material = Enum.Material.Wood
 	ladder.Anchored = true
 	ladder.Parent = world
 	table.insert(obstacles, { x = base.X, z = base.Z, r = 3.2 })
@@ -6422,36 +6679,61 @@ do
 	})
 end
 
--- 谷の中: 両側の尾根と、尾根を渡る橋。谷底か橋か、ルートを選ぶ
+-- 谷の中（火山地帯に合わせて玄武岩・火山灰・西洋風石橋に統一）: 両側の尾根と、尾根を渡る橋
 do
-	local center = Vector3.new(960, 0, -86)
+	local center = Vector3.new(1435, 0, -86)
 	for _, side in ipairs({ -1, 1 }) do
-		makePart("ValleyRidge", Vector3.new(66, 9, 9),
+		local ridge = makePart("ValleyRidge", Vector3.new(66, 9, 9),
 			center + Vector3.new(0, 4.5, side * 14.5),
-			Color3.fromRGB(130, 125, 120), world)
-		makePart("ValleyRidgeTop", Vector3.new(66, 1, 10),
+			Color3.fromRGB(62, 48, 44), world)
+		ridge.Material = Enum.Material.Basalt
+		local ridgeTop = makePart("ValleyRidgeTop", Vector3.new(66, 1.1, 10),
 			center + Vector3.new(0, 9.5, side * 14.5),
-			Color3.fromRGB(95, 165, 95), world)
+			Color3.fromRGB(84, 64, 56), world)
+		ridgeTop.Material = Enum.Material.Rock
+		-- 火山らしい溶岩脈のワンポイント
+		local vein = makePart("ValleyLavaVein", Vector3.new(58, 1.2, 0.6),
+			center + Vector3.new(0, 4.2, side * 9.8),
+			Color3.fromRGB(196, 76, 30), world)
+		vein.Material = Enum.Material.CrackedLava
+		vein.CanCollide = false
 	end
-	-- 尾根を渡る橋（南北）
-	makePart("ValleyBridge", Vector3.new(8, 1, 46),
-		center + Vector3.new(-5, 10.5, 0), Color3.fromRGB(170, 120, 70), world)
+	-- 尾根を渡る石造りの橋（南北・門と同トーン）
+	local vBridge = makePart("ValleyBridge", Vector3.new(8.4, 1.0, 46),
+		center + Vector3.new(-5, 10.5, 0), Color3.fromRGB(122, 116, 108), world)
+	vBridge.Material = Enum.Material.Cobblestone
+	local vBridgeTrim = makePart("ValleyBridgeTrim", Vector3.new(9.0, 0.45, 46.6),
+		center + Vector3.new(-5, 9.95, 0), Color3.fromRGB(92, 88, 82), world)
+	vBridgeTrim.Material = Enum.Material.Slate
 	for _, side in ipairs({ -1, 1 }) do
-		makePart("ValleyBridgeRail", Vector3.new(0.6, 1.6, 46),
-			center + Vector3.new(-5 + side * 3.7, 11.8, 0),
-			Color3.fromRGB(130, 85, 45), world)
+		local vRail = makePart("ValleyBridgeRail", Vector3.new(0.85, 1.6, 46),
+			center + Vector3.new(-5 + side * 3.85, 11.8, 0),
+			Color3.fromRGB(116, 110, 102), world)
+		vRail.Material = Enum.Material.Cobblestone
+		local vRailCap = makePart("ValleyBridgeRailCap", Vector3.new(1.15, 0.35, 46.4),
+			center + Vector3.new(-5 + side * 3.85, 12.7, 0),
+			Color3.fromRGB(142, 136, 126), world)
+		vRailCap.Material = Enum.Material.Slate
+		for _, pz in ipairs({ -22, 0, 22 }) do
+			local pCol = makePart("ValleyBridgePillar", Vector3.new(1.4, 2.8, 1.4),
+				center + Vector3.new(-5 + side * 3.85, 12.2, pz),
+				Color3.fromRGB(108, 102, 96), world)
+			pCol.Material = Enum.Material.Slate
+		end
 	end
-	-- 谷底から橋への階段（西側）と、橋の両端の階段
+	-- 谷底から橋への石階段（西側）と、橋の両端の石階段
 	for i = 1, 5 do
-		makePart("ValleyStep", Vector3.new(3, i * 2, 7),
+		local step = makePart("ValleyStep", Vector3.new(3, i * 2, 7.2),
 			center + Vector3.new(-19 + i * 2.6, i, 0),
-			Color3.fromRGB(150, 145, 135), world)
+			Color3.fromRGB(94, 88, 84), world)
+		step.Material = Enum.Material.Slate
 	end
 	for _, endSide in ipairs({ -1, 1 }) do
 		for i = 1, 5 do
-			makePart("ValleyStep", Vector3.new(7, (6 - i) * 2, 3),
+			local step = makePart("ValleyStep", Vector3.new(7.2, (6 - i) * 2, 3),
 				center + Vector3.new(-5, (6 - i), endSide * (23 + i * 2.6)),
-				Color3.fromRGB(150, 145, 135), world)
+				Color3.fromRGB(94, 88, 84), world)
+			step.Material = Enum.Material.Slate
 		end
 	end
 	for _, side in ipairs({ -1, 1 }) do
@@ -6478,7 +6760,9 @@ end
 
 -- 山の影: 大きな山の裏側、暗い影の中
 do
-	local center = Vector3.new(1175, 0, 94)
+	local center = Vector3.new(1758, 0, 94)
+	-- 不要装飾のため一時停止（v14_asset: ShadowMountain / SnowCap）
+	--[[
 	local mountain = Instance.new("Part")
 	mountain.Name = "ShadowMountain"
 	mountain.Shape = Enum.PartType.Ball
@@ -6496,11 +6780,12 @@ do
 	snow.Anchored = true
 	snow.CanCollide = false
 	snow.Parent = world
+	]]
 	local shadow = Instance.new("Part")
 	shadow.Name = "MountainShadow"
 	shadow.Shape = Enum.PartType.Cylinder
 	shadow.Size = Vector3.new(0.4, 44, 34)
-	shadow.CFrame = CFrame.new(Vector3.new(1199, 0.25, 94))
+	shadow.CFrame = CFrame.new(Vector3.new(1794, 0.25, 94))
 		* CFrame.Angles(0, 0, math.rad(90))
 	shadow.Color = Color3.fromRGB(35, 40, 60)
 	shadow.Transparency = 0.45
@@ -6509,12 +6794,12 @@ do
 	shadow.Parent = world
 	table.insert(obstacles, { x = center.X, z = center.Z, r = 26 })
 	featherTrail({
-		Vector3.new(1139, 0.4, 66), Vector3.new(1157, 0.4, 60),
-		Vector3.new(1179, 0.4, 62), Vector3.new(1195, 0.4, 74),
+		Vector3.new(1722, 0.4, 66), Vector3.new(1740, 0.4, 60),
+		Vector3.new(1762, 0.4, 62), Vector3.new(1778, 0.4, 74),
 	})
 	addNest({
-		position = Vector3.new(1199, 0, 94),
-		guardHome = Vector3.new(1213, 6, 78),
+		position = Vector3.new(1794, 0, 94),
+		guardHome = Vector3.new(1815, 6, 78),
 		guardKind = "dragon", guardSpeed = 56, tier = 8,
 		income = 1200, color = Color3.fromRGB(255, 205, 60),
 		hidden = true, eggScale = 1.4,
@@ -6535,35 +6820,35 @@ end
 -- お店のヒントLv3では図鑑にも同じ言い換えが出て、Lv4で読み、Lv5で答え。
 -- 言い換え文には答えの漢字そのものを含めない。
 local GATES = {
-	{ index = 1, x = 165, circles = "○",
+	{ index = 1, x = 242, circles = "○",
 		candidates = { "風", "雨", "月" },
 		hints = { ["風"] = "頬をなでるもの", ["雨"] = "空から降るもの",
 			["月"] = "夜に光るもの" } },
-	{ index = 2, x = 315, circles = "○",
+	{ index = 2, x = 467, circles = "○",
 		candidates = { "明", "林", "岩" },
 		hints = { ["明"] = "太陽と月", ["林"] = "木が2つ",
 			["岩"] = "山の大きな石" } },
-	{ index = 3, x = 465, circles = "○○",
+	{ index = 3, x = 692, circles = "○○",
 		candidates = { "星空", "森林", "花鳥" },
 		hints = { ["星空"] = "夜の天井に光る粒々",
 			["森林"] = "緑の木々が集まる場所",
 			["花鳥"] = "春の色と羽の絵" } },
-	{ index = 4, x = 615, circles = "○○",
+	{ index = 4, x = 917, circles = "○○",
 		candidates = { "空港", "海岸", "図書" },
 		hints = { ["空港"] = "飛行機が発着する場所",
 			["海岸"] = "波が寄せる陸のへり",
 			["図書"] = "本が集まる場所" } },
-	{ index = 5, x = 765, circles = "○○",
+	{ index = 5, x = 1142, circles = "○○",
 		candidates = { "写真", "銀行", "病院" },
 		hints = { ["写真"] = "カメラで残す姿",
 			["銀行"] = "お金を預ける場所",
 			["病院"] = "けがや体調を治す場所" } },
-	{ index = 6, x = 915, circles = "○○",
+	{ index = 6, x = 1367, circles = "○○",
 		candidates = { "桜雪", "夢空", "龍雲" },
 		hints = { ["桜雪"] = "春の花と冬の白いもの",
 			["夢空"] = "眠る夜に見る天井",
 			["龍雲"] = "天に浮かぶ伝説の生き物の形" } },
-	{ index = 7, x = 1065, circles = "○○",
+	{ index = 7, x = 1592, circles = "○○",
 		candidates = { "映画", "星龍", "月虎" },
 		hints = { ["映画"] = "スクリーンで見る物語",
 			["星龍"] = "夜に光る粒をまとう伝説の生き物",
@@ -6598,35 +6883,66 @@ local function makeHintStone(x, z)
 	return slab
 end
 for _, gate in ipairs(GATES) do
-	-- 鳥居
+	-- 西洋風の石造アーチ門＋不透明でエリアに馴染む扉壁（v14_asset）
+	-- ※GateBarrier / GateIndex / 石碑 / 判定・UIロジックはそのまま維持
+	local gateWallStyles = {
+		[1] = { mat = Enum.Material.Wood,        col = Color3.fromRGB(108, 82, 54) },
+		[2] = { mat = Enum.Material.Cobblestone, col = Color3.fromRGB(92, 98, 82) },
+		[3] = { mat = Enum.Material.Sandstone,   col = Color3.fromRGB(192, 172, 128) },
+		[4] = { mat = Enum.Material.Sandstone,   col = Color3.fromRGB(178, 134, 82) },
+		[5] = { mat = Enum.Material.Slate,       col = Color3.fromRGB(78, 80, 90) },
+		[6] = { mat = Enum.Material.Snow,        col = Color3.fromRGB(210, 224, 238) },
+		[7] = { mat = Enum.Material.Basalt,      col = Color3.fromRGB(62, 48, 44) },
+		[8] = { mat = Enum.Material.Slate,       col = Color3.fromRGB(82, 68, 118) },
+	}
+	local gw = gateWallStyles[gate.index] or { mat = Enum.Material.Cobblestone, col = Color3.fromRGB(112, 108, 102) }
 	for _, side in ipairs({ -1, 1 }) do
-		local pillar = Instance.new("Part")
-		pillar.Name = "GatePillar"
-		pillar.Shape = Enum.PartType.Cylinder
-		pillar.Size = Vector3.new(17, 2.4, 2.4)
-		pillar.CFrame = CFrame.new(gate.x, 8.5, side * 9)
-			* CFrame.Angles(0, 0, math.rad(90))
-		pillar.Color = Color3.fromRGB(200, 60, 55)
-		pillar.Anchored = true
-		pillar.Parent = world
+		local base = makePart("GateBase", Vector3.new(4.8, 2.0, 4.8),
+			Vector3.new(gate.x, 0.5, side * 9.5), Color3.fromRGB(98, 94, 88), world)
+		base.Material = Enum.Material.Slate
+		local pillar = makePart("GatePillar", Vector3.new(3.4, 13.5, 3.4),
+			Vector3.new(gate.x, 7.8, side * 9.5), Color3.fromRGB(124, 118, 110), world)
+		pillar.Material = Enum.Material.Cobblestone
+		local capital = makePart("GateCapital", Vector3.new(4.2, 1.2, 4.2),
+			Vector3.new(gate.x, 14.8, side * 9.5), Color3.fromRGB(98, 94, 88), world)
+		capital.Material = Enum.Material.Slate
 	end
-	makePart("GateBeam", Vector3.new(2.2, 2.2, 30),
-		Vector3.new(gate.x, 17.5, 0), Color3.fromRGB(200, 60, 55), world)
-	makePart("GateBeam", Vector3.new(1.8, 1.6, 24),
-		Vector3.new(gate.x, 14, 0), Color3.fromRGB(180, 50, 48), world)
+	-- 石造りのアーチ（9分割の迫石＋中央の要石）
+	local archSegments = 9
+	local archRadiusZ = 9.5
+	local archRadiusY = 4.6
+	local archCenterY = 14.6
+	for s = 1, archSegments do
+		local t = (s - 0.5) / archSegments
+		local angle = math.pi * t
+		local az = math.cos(angle) * archRadiusZ
+		local ay = archCenterY + math.sin(angle) * archRadiusY
+		local isKeystone = (s == 5)
+		local seg = makePart(isKeystone and "GateKeystone" or "GateArch",
+			Vector3.new(isKeystone and 3.6 or 3.1, isKeystone and 2.8 or 2.2, 3.8),
+			Vector3.new(gate.x, ay, az),
+			isKeystone and Color3.fromRGB(142, 136, 126) or Color3.fromRGB(118, 112, 104),
+			world)
+		seg.Material = isKeystone and Enum.Material.Slate or Enum.Material.Cobblestone
+		local slope = math.atan2(math.cos(angle) * archRadiusY, -math.sin(angle) * archRadiusZ)
+		seg.CFrame = CFrame.new(gate.x, ay, az) * CFrame.Angles(-slope, 0, 0)
+	end
 	-- v10: 合言葉の「○」札は撤去（達也「なくてもいいかな」）
-	-- 結界（プレイヤーごとに判定するので、当たり判定はなし）
-	local barrier = makePart("GateBarrier", Vector3.new(1, 16, 220),
-		Vector3.new(gate.x, 8, 0), Color3.fromRGB(190, 210, 255), world)
+	-- 合言葉で開く不透明の扉壁（開けた本人だけ LocalTransparencyModifier=1 で消える）
+	local barrier = makePart("GateBarrier", Vector3.new(1.4, 16, 220),
+		Vector3.new(gate.x, 8, 0), gw.col, world)
 	barrier.CanCollide = false
-	barrier.Transparency = 0.72
-	barrier.Material = Enum.Material.Neon
+	barrier.Transparency = 0
+	barrier.Material = gw.mat
 	barrier:SetAttribute("GateIndex", gate.index)
 	for z = -100, 100, 25 do
 		if math.abs(z) > 12 then
-			makePart("GatePost", Vector3.new(1.4, 7, 1.4),
-				Vector3.new(gate.x, 3.5, z), Color3.fromRGB(150, 55, 50),
-				world)
+			local postBase = makePart("GatePost", Vector3.new(2.2, 1.2, 2.2),
+				Vector3.new(gate.x, 0.3, z), Color3.fromRGB(98, 94, 88), world)
+			postBase.Material = Enum.Material.Slate
+			local post = makePart("GatePost", Vector3.new(1.5, 7.2, 1.5),
+				Vector3.new(gate.x, 3.6, z), gw.col, world)
+			post.Material = gw.mat
 		end
 	end
 	-- 石碑（門の手前、安全地帯側）。石碑自体は全員に見えるが、
@@ -6707,14 +7023,57 @@ function V12.syncHint(player)
 	return state.hint or 0
 end
 
--- 石碑に出す無料ヒント（次の門の合言葉の言い換え1つだけ）。
+-- v13: 合言葉の素材文字が出るエリア名（文字そのものは隠したまま）を返す
+local function gatePasswordAreaHint(player, gate)
+	if not gate then
+		return ""
+	end
+	local password = gatePassword(player, gate)
+	local recipe = nil
+	for _, entry in ipairs(COMBOS) do
+		if entry.result == password and entry.recipes and entry.recipes[1] then
+			recipe = entry.recipes[1]
+			break
+		end
+	end
+	if not recipe then
+		return ""
+	end
+	local seenZones, areaNames = {}, {}
+	for _, ch in ipairs(recipe) do
+		local found = false
+		for zIndex, zone in ipairs(ZONES) do
+			for _, nest in ipairs(zone.nests or {}) do
+				for _, entry in ipairs(nest.kanji or {}) do
+					if entry[1] == ch then
+						if not seenZones[zIndex] then
+							seenZones[zIndex] = true
+							table.insert(areaNames, zone.name)
+						end
+						found = true
+						break
+					end
+				end
+				if found then break end
+			end
+			if found then break end
+		end
+	end
+	if #areaNames == 0 then
+		return ""
+	end
+	return "（素材エリア：" .. table.concat(areaNames, "・") .. "）"
+end
+
+-- 石碑に出す無料ヒント（次の門の合言葉の言い換え1つ＋素材エリア手がかり）。
 -- 本人の分だけを本人に送る。候補一覧や他人の合言葉は送らない。
 local function stoneHintText(player)
 	local gate = nextGate(player)
 	if not gate then
 		return "…"
 	end
-	return gate.hints[gatePassword(player, gate)] or "…"
+	local phrase = gate.hints[gatePassword(player, gate)] or "…"
+	return phrase .. gatePasswordAreaHint(player, gate)
 end
 local function sendStoneHint(player)
 	REM.stoneHint:FireClient(player, stoneHintText(player))
@@ -6725,8 +7084,9 @@ end
 
 REM.getGateState.OnServerInvoke = function(player)
 	local unlocked = {}
+	local isStudio = RunService:IsStudio()
 	for _, gate in ipairs(GATES) do
-		unlocked[gate.index] = gateUnlocked(player, gate)
+		unlocked[gate.index] = isStudio or gateUnlocked(player, gate)
 	end
 	return unlocked
 end
@@ -6744,7 +7104,8 @@ task.spawn(function()
 				local x = root.Position.X
 				if state.prevX then
 					for _, gate in ipairs(GATES) do
-						if state.prevX <= gate.x and x > gate.x
+						if not RunService:IsStudio()
+							and state.prevX <= gate.x and x > gate.x
 							and not gateUnlocked(player, gate) then
 							root.CFrame = CFrame.new(gate.x - 4,
 								math.max(root.Position.Y, 4),
@@ -6903,6 +7264,31 @@ local function pickEggChar(player, candidates, glow, nestDef, bonusGlow)
 		end
 	end
 	local totalWeight, weights = 0, {}
+	-- v13: 手持ちの文字と組んで未発見の言葉になりやすい文字を少し出やすくする
+	-- （おまもり・救済・呼ぶボタンの価値を損なわない控えめ補正）
+	local synergyChars = {}
+	if owned and state then
+		for _, entry in ipairs(COMBOS) do
+			if not state.discovered[entry.id] and entry.recipes then
+				for _, recipe in ipairs(entry.recipes) do
+					local hasOwned = false
+					for _, ch in ipairs(recipe) do
+						if (owned[ch] or 0) > 0 then
+							hasOwned = true
+							break
+						end
+					end
+					if hasOwned then
+						for _, ch in ipairs(recipe) do
+							if (owned[ch] or 0) < 2 then
+								synergyChars[ch] = true
+							end
+						end
+					end
+				end
+			end
+		end
+	end
 	-- 光り＋夜ボーナス＋花火の幸運を合わせた抽選の良さ
 	local effGlow = math.clamp((glow or 0) + (bonusGlow or 0)
 		+ V12.luckGlow(player), 0, 1)
@@ -6920,6 +7306,9 @@ local function pickEggChar(player, candidates, glow, nestDef, bonusGlow)
 		elseif g > 0 and not (owned and owned[candidate[1]]) then
 			-- 持っていない文字（新しい文字）も少し寄る
 			weight = 1 + g
+		end
+		if synergyChars[candidate[1]] then
+			weight = weight + 1.5
 		end
 		weights[i] = weight
 		totalWeight = totalWeight + weight
@@ -6953,9 +7342,22 @@ end
 local placeKanji -- 後で定義
 
 -- ===== 空の状態（昼・夜・黄金の空）=====
+local isStudioTest = game:GetService("RunService"):IsStudio()
 local isNight = false
 local isGolden = false
 local function applyLighting()
+	if isStudioTest then
+		-- Studioテストプレイ時のみ常に昼間（ClockTime = 13.5）で固定
+		isNight = false
+		Lighting:SetAttribute("IsNight", false)
+		Lighting.ClockTime = 13.5
+		Lighting.Brightness = 2
+		Lighting.Ambient = Color3.fromRGB(160, 160, 160)
+		Lighting.OutdoorAmbient = Color3.fromRGB(170, 170, 170)
+		Lighting.FogColor = Color3.fromRGB(200, 220, 240)
+		Lighting.FogEnd = 900
+		return
+	end
 	local goal
 	if isGolden then
 		goal = { ClockTime = 17.6, Brightness = 2.6,
@@ -6975,9 +7377,11 @@ local function applyLighting()
 			OutdoorAmbient = Color3.fromRGB(170, 170, 170),
 			FogColor = Color3.fromRGB(200, 220, 240), FogEnd = 900 }
 	end
+	Lighting:SetAttribute("IsNight", isNight)
 	TweenService:Create(Lighting,
 		TweenInfo.new(3, Enum.EasingStyle.Sine), goal):Play()
 end
+Lighting:SetAttribute("IsNight", false)
 Lighting.ClockTime = 13.5
 Lighting.Brightness = 2
 Lighting.Ambient = Color3.fromRGB(160, 160, 160)
@@ -7004,47 +7408,138 @@ local function removeGoldenEgg()
 	end
 end
 
--- 昼150秒 → 夜150秒。夜明けに卵が全部復活する
-task.spawn(function()
-	while true do
-		task.wait(DAY_LENGTH)
-		isNight = true
-		applyLighting()
-		announceAll("🌙")
-		V12.playSoundAll("night")
-		task.wait(NIGHT_LENGTH)
-		isNight = false
-		applyLighting()
-		-- 夜明け: 全部の守り手の追跡は終わり。巣の守り手だけが
-		-- 従来通り追い続け、他は自分の場所へ帰る。
-		for _, guard in ipairs(guards) do
-			local target = guard.target
-			if target and carrying[target]
-				and not V12.isEggGuard(carrying[target], guard)
-				and not guard.extra then
-				guard.target = nil
-				guard.mode = "idle"
+-- 昼150秒 → 夜150秒。数字カウントダウンを出さず、太陽・月の動きと空の色の変化で表現。
+-- 夜明けに卵が全部復活する（Studioテストプレイ時は昼固定）。
+if not isStudioTest then
+	local function lerpNum(a, b, t)
+		return a + (b - a) * t
+	end
+	local function lerpColor(c1, c2, t)
+		return c1:Lerp(c2, math.clamp(t, 0, 1))
+	end
+	local function setSkyState(clockTime, brightness, ambient, outdoor, fogColor, fogEnd)
+		Lighting.ClockTime = clockTime % 24
+		Lighting.Brightness = brightness
+		Lighting.Ambient = ambient
+		Lighting.OutdoorAmbient = outdoor
+		Lighting.FogColor = fogColor
+		Lighting.FogEnd = fogEnd
+	end
+	task.spawn(function()
+		local step = 0.5
+		while true do
+			-- 昼フェーズ（0..DAY_LENGTH）: 日の出(6.0) → 真昼(12.5) → 夕暮れ(18.2)
+			local tDay = 0
+			while tDay < DAY_LENGTH do
+				if not isGolden then
+					local u = math.clamp(tDay / DAY_LENGTH, 0, 1)
+					local clock = lerpNum(6.0, 18.2, u)
+					local br, amb, out, fog, fogEnd
+					if u < 0.18 then
+						local k = u / 0.18
+						br = lerpNum(1.2, 2.1, k)
+						amb = lerpColor(Color3.fromRGB(220, 165, 130), Color3.fromRGB(160, 160, 160), k)
+						out = lerpColor(Color3.fromRGB(235, 175, 135), Color3.fromRGB(170, 170, 170), k)
+						fog = lerpColor(Color3.fromRGB(240, 195, 155), Color3.fromRGB(200, 220, 240), k)
+						fogEnd = lerpNum(750, 900, k)
+					elseif u > 0.78 then
+						local k = (u - 0.78) / 0.22
+						br = lerpNum(2.1, 0.85, k)
+						amb = lerpColor(Color3.fromRGB(160, 160, 160), Color3.fromRGB(210, 118, 86), k)
+						out = lerpColor(Color3.fromRGB(170, 170, 170), Color3.fromRGB(190, 108, 88), k)
+						fog = lerpColor(Color3.fromRGB(200, 220, 240), Color3.fromRGB(180, 105, 86), k)
+						fogEnd = lerpNum(900, 620, k)
+					else
+						br = 2.1
+						amb = Color3.fromRGB(160, 160, 160)
+						out = Color3.fromRGB(170, 170, 170)
+						fog = Color3.fromRGB(200, 220, 240)
+						fogEnd = 900
+					end
+					setSkyState(clock, br, amb, out, fog, fogEnd)
+				end
+				task.wait(step)
+				tDay = tDay + step
 			end
-			for i = #guard.queue, 1, -1 do
-				local queuedPlayer = guard.queue[i]
-				if carrying[queuedPlayer]
-					and not V12.isEggGuard(
-						carrying[queuedPlayer], guard) then
-					table.remove(guard.queue, i)
+
+			isNight = true
+			Lighting:SetAttribute("IsNight", true)
+			if isGolden then
+				applyLighting()
+			end
+			announceAll("🌙")
+			V12.playSoundAll("night")
+
+			-- 夜フェーズ（0..NIGHT_LENGTH）: 宵(18.2) → 真夜中(24.0) → 明け方(30.0=6.0)
+			local tNight = 0
+			while tNight < NIGHT_LENGTH do
+				if not isGolden then
+					local u = math.clamp(tNight / NIGHT_LENGTH, 0, 1)
+					local clock = lerpNum(18.2, 30.0, u)
+					local br, amb, out, fog, fogEnd
+					if u < 0.16 then
+						local k = u / 0.16
+						br = lerpNum(0.85, 0.25, k)
+						amb = lerpColor(Color3.fromRGB(120, 78, 92), Color3.fromRGB(18, 22, 45), k)
+						out = lerpColor(Color3.fromRGB(108, 72, 90), Color3.fromRGB(15, 20, 42), k)
+						fog = lerpColor(Color3.fromRGB(85, 58, 78), Color3.fromRGB(10, 14, 32), k)
+						fogEnd = lerpNum(620, 420, k)
+					elseif u > 0.80 then
+						local k = (u - 0.80) / 0.20
+						br = lerpNum(0.25, 1.15, k)
+						amb = lerpColor(Color3.fromRGB(18, 22, 45), Color3.fromRGB(190, 145, 130), k)
+						out = lerpColor(Color3.fromRGB(15, 20, 42), Color3.fromRGB(205, 155, 135), k)
+						fog = lerpColor(Color3.fromRGB(10, 14, 32), Color3.fromRGB(215, 170, 145), k)
+						fogEnd = lerpNum(420, 740, k)
+					else
+						br = 0.25
+						amb = Color3.fromRGB(18, 22, 45)
+						out = Color3.fromRGB(15, 20, 42)
+						fog = Color3.fromRGB(10, 14, 32)
+						fogEnd = 420
+					end
+					setSkyState(clock, br, amb, out, fog, fogEnd)
+				end
+				task.wait(step)
+				tNight = tNight + step
+			end
+
+			isNight = false
+			Lighting:SetAttribute("IsNight", false)
+			if isGolden then
+				applyLighting()
+			end
+			-- 夜明け: 全部の守り手の追跡は終わり。巣の守り手だけが
+			-- 従来通り追い続け、他は自分の場所へ帰る。
+			for _, guard in ipairs(guards) do
+				local target = guard.target
+				if target and carrying[target]
+					and not V12.isEggGuard(carrying[target], guard)
+					and not guard.extra then
+					guard.target = nil
+					guard.mode = "idle"
+				end
+				for i = #guard.queue, 1, -1 do
+					local queuedPlayer = guard.queue[i]
+					if carrying[queuedPlayer]
+						and not V12.isEggGuard(
+							carrying[queuedPlayer], guard) then
+						table.remove(guard.queue, i)
+					end
 				end
 			end
-		end
-		for _, nest in ipairs(nests) do
-			if not nest.eggPart and not nest.def.noRespawn
-				and not nest.def.golden then
-				spawnNestEgg(nest)
+			for _, nest in ipairs(nests) do
+				if not nest.eggPart and not nest.def.noRespawn
+					and not nest.def.golden then
+					spawnNestEgg(nest)
+				end
 			end
+			V12.relocatePits() -- 夜明けごとに落とし穴の場所が変わる
+			announceAll("🌅")
+			V12.playSoundAll("dawn")
 		end
-		V12.relocatePits() -- 夜明けごとに落とし穴の場所が変わる
-		announceAll("🌅")
-		V12.playSoundAll("dawn")
-	end
-end)
+	end)
+end
 
 -- ヘッドライトの向きと点灯: 夜（黄金の空でないとき）だけつき、
 -- 進む方向（止まっているときは体の向き）へ少し下向きに照らす。
@@ -7189,20 +7684,25 @@ function stealEgg(nest, player)
 	end
 	local eggIndex = #carried.eggs
 
-	-- 卵を頭の上にくっつける（複数ならピラミッド状に積む）
+	-- 本を頭の上にくっつける（運搬中に下が頭へ見切れないよう高さとサイズを補正）
 	egg.Anchored = false
 	egg.Massless = true
-	local weld = Instance.new("WeldConstraint")
-	weld.Part0 = root
-	weld.Part1 = egg
-	weld.Parent = egg
+	local halfH = egg.Size.Y * 0.5
+	local extraY = math.max(0, halfH - 1.8)
 	local offsets = {
-		{ 0, 4.5, 0 }, { -1.7, 4.3, 0.7 }, { 1.7, 4.3, 0.7 },
-		{ -1.1, 6.0, -0.5 }, { 1.1, 6.0, -0.5 },
+		{ 0, 5.2 + extraY, 0 },
+		{ -1.9, 5.0 + extraY, 0.7 },
+		{ 1.9, 5.0 + extraY, 0.7 },
+		{ -1.2, 6.8 + extraY, -0.5 },
+		{ 1.2, 6.8 + extraY, -0.5 },
 	}
 	local offset = offsets[math.min(eggIndex, #offsets)]
 	egg.CFrame = root.CFrame
 		* CFrame.new(offset[1], offset[2], offset[3])
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = root
+	weld.Part1 = egg
+	weld.Parent = egg
 	if (entry.glowStage or 0) > 0 then
 		V12.applyGlowVisual(egg, entry.glowStage,
 			nest.def and nest.def.golden)
@@ -7812,10 +8312,11 @@ task.spawn(function()
 					guard.enduranceRamp = ramp
 					if ramp > 0 then
 						local state = playerState[guard.target]
-						local playerSpeed = BASE_WALKSPEED
+						local playerSpeed = getEffectiveBaseSpeed()
 						if state then
-							playerSpeed = math.min(MAX_SPEED,
-								BASE_WALKSPEED
+							local cap = speedCapOf(state.training)
+							playerSpeed = math.min(cap,
+								getEffectiveBaseSpeed()
 									+ trainingLevelOf(state.training)
 										* SPEED_PER_LEVEL
 									+ state.shoe * 2
@@ -8566,8 +9067,8 @@ do
 					and character:FindFirstChildOfClass("Humanoid")
 				if root and humanoid and humanoid.Health > 0 then
 					local pos = root.Position
-					-- マップ外（壁をすり抜けた等の保険）
-					if pos.Y < -20 or pos.X < -95 or pos.X > 1255
+					-- マップ外（壁をすり抜けた等の保険。X東端1855に合わせて1870へ更新）
+					if pos.Y < -20 or pos.X < -95 or pos.X > 1870
 						or pos.Z > 290 or pos.Z < -470
 						or (math.abs(pos.Z) > 125
 							and (pos.X < -35 or pos.X > 215)) then
@@ -9181,7 +9682,7 @@ function placeKanji(player, source, kanji, glow, nightBonus)
 		return
 	end
 
-	-- まず卵の姿で置く（色はこの時点でランダムに決まり、孵化後も同じ色）
+	-- まず本の姿で置く（色はこの時点でランダムに決まり、孵化後も同じ色）
 	-- 光った卵は大きい文字が出やすく、強く光った卵からは光る文字が生まれる
 	-- 夜に盗んだ卵と花火の幸運も、サイズ抽選に上乗せされる
 	local sizeTier = rollSizeTier((glow or 0) + (nightBonus or 0)
@@ -9190,13 +9691,16 @@ function placeKanji(player, source, kanji, glow, nightBonus)
 	local eggScale = 0.9 + sizeTier * 0.18
 	local egg = Instance.new("Part")
 	egg.Name = "Egg"
-	egg.Shape = Enum.PartType.Ball
-	egg.Size = Vector3.new(3.5 * eggScale, 4.5 * eggScale, 3.5 * eggScale)
+	egg.Shape = Enum.PartType.Block
+	egg.Size = Vector3.new(2.8 * eggScale, 3.6 * eggScale, 0.95 * eggScale)
 	egg.Color = bornColor
+	egg.Material = Enum.Material.Leather
 	egg.Anchored = true
 	egg.CanCollide = false
-	egg.Position = slot.pad.Position + Vector3.new(0, 2.5 * eggScale, 0)
+	egg.CFrame = CFrame.new(slot.pad.Position + Vector3.new(0, 2.35 * eggScale, 0))
+		* CFrame.Angles(0, math.rad(90), math.rad(-6))
 	egg.Parent = world
+	V12.decorateBookPart(egg, bornColor, eggScale, false)
 	slot.pet = { char = nil, income = 0, eggPart = egg, hatched = false,
 		sizeTier = sizeTier, color = bornColor }
 	-- 逃げ回って光った卵は、基地に置いても孵化まで光り続ける
@@ -10289,6 +10793,7 @@ REM.getZukan.OnServerInvoke = function(player)
 	local gateHint = nil
 	if gate and hintLevel >= 3 then
 		local phrase = gate.hints[gatePasswordText]
+		local areaClue = gatePasswordAreaHint(player, gate)
 		if hintLevel >= 5 then
 			gateHint = "⛩️ 次の門の合言葉は「" .. gatePasswordText .. "」"
 		elseif hintLevel >= 4 then
@@ -10299,9 +10804,9 @@ REM.getZukan.OnServerInvoke = function(player)
 				end
 			end
 			gateHint = "⛩️ 次の門の合言葉ヒント「" .. phrase
-				.. "」読みは「" .. reading .. "」"
+				.. "」読みは「" .. reading .. "」" .. areaClue
 		else
-			gateHint = "⛩️ 次の門の合言葉ヒント「" .. phrase .. "」"
+			gateHint = "⛩️ 次の門の合言葉ヒント「" .. phrase .. "」" .. areaClue
 		end
 	end
 	local entries = {}
@@ -10706,15 +11211,44 @@ REM.buyItem.OnServerInvoke = function(player, kind)
 		message = "🪨 石板の壁が広くなった！飾れる石板 "
 			.. tabletCap(state) .. "枚"
 	elseif kind == "second" then
+		-- v13: 増築ルール変更（放置対策）。今持っている文字・石板・保留卵をすべて消費し、図鑑は残す。
+		local clearedCount = 0
+		for _, slot in ipairs(base.slots) do
+			if slot.pet then
+				if slot.pet.body then
+					slot.pet.body:Destroy()
+				end
+				slot.pet = nil
+				clearedCount = clearedCount + 1
+			end
+		end
+		clearedCount = clearedCount + #(state.tablets or {})
+		state.tablets = {}
+		state.pendingEggs = {}
+		renderTablets(base)
 		state.secondFloor = true
 		applyBaseDecor(base)
-		tryPlacePending(player)
 		message = "🏠 基地が二階建てになった！南の階段から上がれて、二階にも文字を12個置けるよ"
+			.. (clearedCount > 0 and ("（手持ちの文字・石板" .. clearedCount .. "個を消費。図鑑はそのまま！）") or "")
 	elseif kind == "third" then
+		local clearedCount = 0
+		for _, slot in ipairs(base.slots) do
+			if slot.pet then
+				if slot.pet.body then
+					slot.pet.body:Destroy()
+				end
+				slot.pet = nil
+				clearedCount = clearedCount + 1
+			end
+		end
+		clearedCount = clearedCount + #(state.tablets or {})
+		state.tablets = {}
+		state.pendingEggs = {}
+		renderTablets(base)
 		state.thirdFloor = true
 		applyBaseDecor(base)
-		tryPlacePending(player)
 		message = "🏯 基地が三階建てになった！二階の東から階段で上がれて、三階にも文字を12個置けるよ"
+			.. (clearedCount > 0 and ("（手持ちの文字・石板" .. clearedCount .. "個を消費。図鑑はそのまま！）") or "")
 	elseif kind == "dragon" then
 		state.dragonLevel = (state.dragonLevel or 0) + 1
 		applyBaseDecor(base)
@@ -11092,26 +11626,35 @@ REM12.useItem.OnServerInvoke = function(player, kind)
 				itemCounts = itemCounts(state) }
 		end
 		state.fireworkCooldownUntil = now + 3
-		-- 🎆 幸運アップ: 120秒、レアが出やすくなる（琴美の案）
-		state.luckUntil = now + V12.LUCK_LENGTH
-		local root = player.Character
+		-- 🎆 幸運アップ: 120秒、レアが出やすくなる（本人＋周囲のプレイヤーにも付与）
+		V12.grantLuck(player, V12.LUCK_LENGTH)
+		local launcherRoot = player.Character
 			and player.Character:FindFirstChild("HumanoidRootPart")
-		if root then
-			local sparkles = root:FindFirstChild("LuckSparkles")
-			if not sparkles then
-				sparkles = Instance.new("Sparkles")
-				sparkles.Name = "LuckSparkles"
-				sparkles.SparkleColor = Color3.fromRGB(255, 215, 90)
-				sparkles.Parent = root
-			end
-			task.delay(V12.LUCK_LENGTH, function()
-				if (state.luckUntil or 0) <= os.clock()
-					and sparkles.Parent then
-					sparkles:Destroy()
+		local sharedCount = 0
+		if launcherRoot then
+			for _, other in ipairs(Players:GetPlayers()) do
+				if other ~= player and playerState[other] then
+					local otherRoot = other.Character
+						and other.Character:FindFirstChild("HumanoidRootPart")
+					if otherRoot
+						and (otherRoot.Position - launcherRoot.Position).Magnitude
+							<= V12.LUCK_RADIUS then
+						V12.grantLuck(other, V12.LUCK_LENGTH)
+						announce(other,
+							"🎆 " .. player.DisplayName .. "の花火で幸運アップ！"
+								.. V12.LUCK_LENGTH .. "秒、走ると星が出るよ")
+						sharedCount = sharedCount + 1
+					end
 				end
-			end)
+			end
 		end
-		message = "🎆 花火を打ち上げた！幸運アップ！120秒、レアが出やすいよ"
+		if sharedCount > 0 then
+			message = "🎆 花火を打ち上げた！まわり" .. sharedCount
+				.. "人にも幸運アップ（" .. V12.LUCK_LENGTH .. "秒・走ると星が出るよ）"
+		else
+			message = "🎆 花火を打ち上げた！幸運アップ！"
+				.. V12.LUCK_LENGTH .. "秒、走ると星が出るよ"
+		end
 	elseif kind == "speed" then
 		state.speedBoostUntil = now + 60
 		applySpeed(player)
@@ -11584,7 +12127,8 @@ task.spawn(function()
 					local afterLevel = trainingLevelOf(state.training)
 					if afterLevel > beforeLevel then
 						applySpeed(player)
-						trainingPopup(player, "🏃 速さLv" .. afterLevel .. "！")
+						local newCap = speedCapOf(state.training)
+						trainingPopup(player, "🔓 上限Lv" .. afterLevel .. " (最大" .. newCap .. ")")
 					elseif state.popupAcc >= multiplier * 2 then
 						trainingPopup(player,
 							"+" .. math.floor(state.popupAcc) .. "点")
@@ -12640,8 +13184,9 @@ REM12.saveSlots.OnServerInvoke = function(player, action, slot)
 	end
 	-- 門の結界をこのスロットの開通状況に合わせる
 	REM.gateReset:FireClient(player)
+	local isStudio = RunService:IsStudio()
 	for _, gate in ipairs(GATES) do
-		if gateUnlocked(player, gate) then
+		if isStudio or gateUnlocked(player, gate) then
 			REM.openGate:FireClient(player, gate.index)
 		end
 	end
@@ -12697,7 +13242,7 @@ Players.PlayerAdded:Connect(function(player)
 	money.Parent = leaderstats
 	local speed = Instance.new("IntValue")
 	speed.Name = "速さ"
-	speed.Value = BASE_WALKSPEED
+	speed.Value = getEffectiveBaseSpeed()
 	speed.Parent = leaderstats
 	local found = Instance.new("IntValue")
 	found.Name = "発見"
@@ -12788,4 +13333,1750 @@ Players.PlayerRemoving:Connect(function(player)
 		updateMachineLabels(base)
 	end
 	playerState[player] = nil
+end)
+
+-- ===== v14_asset: 安全チェック・色味調整・垂直維持の自動配置・外周壁 =====
+task.spawn(function()
+	local ServerStorage = game:GetService("ServerStorage")
+	local rng = Random.new(14002)
+
+	-- 1. Workspace.Assets の安全チェック（ImportedAssets / FallbackGround は絶対に触らない）
+	local removedScripts = 0
+	local removedExtras = 0
+	local function sanitizeAsset(obj)
+		local list = obj:GetDescendants()
+		for _, desc in ipairs(list) do
+			if desc:IsA("BaseScript") or desc:IsA("ModuleScript") then
+				desc:Destroy()
+				removedScripts = removedScripts + 1
+			elseif desc:IsA("Camera") or desc:IsA("Lighting") or desc:IsA("SpawnLocation") then
+				desc:Destroy()
+				removedExtras = removedExtras + 1
+			elseif desc:IsA("BasePart") then
+				desc.Anchored = true
+			end
+		end
+		if obj:IsA("BasePart") then
+			obj.Anchored = true
+		end
+	end
+
+	-- 1. 素材フォルダを ServerStorage.Assets に一本化
+	-- （Workspace 側に重複した Assets や、地面に置かれたサンプル木・景観モデルが残っていたら
+	--   すべて ServerStorage.Assets へ退避してゲーム画面に出さない）
+	local assetsFolder = ServerStorage:FindFirstChild("Assets")
+	if not assetsFolder then
+		assetsFolder = Instance.new("Folder")
+		assetsFolder.Name = "Assets"
+		assetsFolder.Parent = ServerStorage
+	end
+
+	local movedFromWs = 0
+	for _, child in ipairs(workspace:GetChildren()) do
+		if child:IsA("Folder") and child.Name == "Assets" then
+			sanitizeAsset(child)
+			for _, sub in ipairs(child:GetChildren()) do
+				sub.Parent = assetsFolder
+				movedFromWs = movedFromWs + 1
+			end
+			child:Destroy()
+		end
+	end
+
+	local protectedWsNames = {
+		ImportedAssets = true,
+		FallbackGround = true,
+		MojiGame = true,
+		Shop = true,
+		["ReNew Log House"] = true,
+		SpawnLocation = true,
+		Lantern = true,
+		Baseplate = true,
+		Terrain = true,
+		Camera = true,
+	}
+	local sampleKeywords = {
+		"tree", "forest", "grass", "bush", "flower", "rock",
+		"snow", "winter", "desert", "cactus", "palm",
+		"beach", "cave", "crystal", "mystic",
+		"hill", "waterfall", "water fall", "rocks_cave", "sketchfab_model",
+	}
+	local function looksLikeSampleAsset(name)
+		local lower = string.lower(name)
+		for _, kw in ipairs(sampleKeywords) do
+			if string.find(lower, kw, 1, true) then
+				return true
+			end
+		end
+		return false
+	end
+	local hillRenameIdx = 0
+	local function renameHillIfNeeded(obj)
+		local lower = string.lower(obj.Name)
+		if string.find(lower, "hill", 1, true) then
+			hillRenameIdx = hillRenameIdx + 1
+			obj.Name = "AssetHill_" .. hillRenameIdx
+		end
+	end
+	for _, child in ipairs(workspace:GetChildren()) do
+		if (child:IsA("Model") or child:IsA("BasePart"))
+			and not protectedWsNames[child.Name]
+			and looksLikeSampleAsset(child.Name) then
+			sanitizeAsset(child)
+			renameHillIfNeeded(child)
+			child.Parent = assetsFolder
+			movedFromWs = movedFromWs + 1
+		end
+	end
+	if movedFromWs > 0 then
+		print("[文字を盗め v14_asset] Workspaceの元サンプル " .. movedFromWs .. " 件を ServerStorage.Assets へ退避しました")
+	end
+
+	-- 地面（FallbackGround）の上面Y座標を実測して接地に使う（地面自体は変更しない）
+	local groundTopY = -1.1
+	local fallbackGround = workspace:FindFirstChild("FallbackGround")
+	if fallbackGround and fallbackGround:IsA("BasePart") then
+		groundTopY = fallbackGround.Position.Y + fallbackGround.Size.Y * 0.5
+	end
+
+	-- 1.5. 既存の木（ImportedAssets 内の古い木・残存 TreeTrunk/TreeLeaves）のみを削除
+	-- ※Shop / ReNew Log House 等の建物や非ツリー小物は絶対に削除しない
+	local OLD_IMPORTED_TREE_SPOTS = {
+		{ 355, -96 }, { 580, 96 }, { 805, -96 }, { 1030, 96 },
+		{ 1255, -96 }, { 1480, 96 }, { 1723, -96 },
+	}
+	local removedOldTrees = 0
+	local function isProtectedBuildingName(name)
+		local lower = string.lower(name)
+		return lower == "shop"
+			or lower == "renew log house"
+			or string.find(lower, "shop") ~= nil
+			or string.find(lower, "house") ~= nil
+			or string.find(lower, "building") ~= nil
+			or string.find(lower, "lantern") ~= nil
+	end
+	local function isNearOldTreeSpot(pos)
+		for _, spot in ipairs(OLD_IMPORTED_TREE_SPOTS) do
+			local dx, dz = pos.X - spot[1], pos.Z - spot[2]
+			if dx * dx + dz * dz <= 12 * 12 then
+				return true
+			end
+		end
+		return false
+	end
+	local importedFolder = workspace:FindFirstChild("ImportedAssets")
+	if importedFolder then
+		for _, child in ipairs(importedFolder:GetChildren()) do
+			if not isProtectedBuildingName(child.Name) then
+				local lower = string.lower(child.Name)
+				local matchesName = string.find(lower, "tree") ~= nil
+					or string.find(lower, "treetrunk") ~= nil
+					or string.find(lower, "treeleaves") ~= nil
+				local matchesSpot = false
+				if child:IsA("Model") then
+					matchesSpot = isNearOldTreeSpot(child:GetPivot().Position)
+				elseif child:IsA("BasePart") then
+					matchesSpot = isNearOldTreeSpot(child.Position)
+				end
+				if matchesName or matchesSpot then
+					child:Destroy()
+					removedOldTrees = removedOldTrees + 1
+				end
+			end
+		end
+	end
+	for _, child in ipairs(world:GetChildren()) do
+		if child.Name == "TreeTrunk" or child.Name == "TreeLeaves" then
+			child:Destroy()
+			removedOldTrees = removedOldTrees + 1
+		end
+	end
+
+	local templates = {}
+	local templateOrder = {}
+	local templateFolder = ServerStorage:FindFirstChild("AssetTemplates_v14")
+	if templateFolder then
+		templateFolder:Destroy()
+	end
+	templateFolder = Instance.new("Folder")
+	templateFolder.Name = "AssetTemplates_v14"
+	templateFolder.Parent = ServerStorage
+
+	-- セット（パック）の中身を再帰的に展開して個別アセットとして収集する
+	local function isPackContainer(obj)
+		if obj:IsA("Folder") then
+			return true
+		end
+		if obj:IsA("Model") then
+			local subModels = 0
+			for _, ch in ipairs(obj:GetChildren()) do
+				if ch:IsA("Model") or ch:IsA("Folder") then
+					subModels = subModels + 1
+				end
+			end
+			-- 子に2つ以上のModel/Folderを持つ場合はパックとみなして中身を展開
+			return subModels >= 2
+		end
+		return false
+	end
+
+	local unpackedCount = 0
+	local function collectAssets(container, depth)
+		if not container or depth > 4 then
+			return
+		end
+		for _, child in ipairs(container:GetChildren()) do
+			if isPackContainer(child) then
+				collectAssets(child, depth + 1)
+			elseif child:IsA("Model") or child:IsA("BasePart") then
+				-- 空モデル（BasePartが1つもないもの）はスキップ
+				local hasPart = child:IsA("BasePart")
+				if not hasPart then
+					for _, desc in ipairs(child:GetDescendants()) do
+						if desc:IsA("BasePart") then
+							hasPart = true
+							break
+						end
+					end
+				end
+				if hasPart then
+					local clone = child:Clone()
+					clone.Parent = templateFolder
+					table.insert(templateOrder, clone)
+					templates[clone.Name] = clone
+					unpackedCount = unpackedCount + 1
+				end
+			end
+		end
+	end
+
+	if assetsFolder then
+		sanitizeAsset(assetsFolder)
+		collectAssets(assetsFolder, 0)
+		print("[文字を盗め v14_asset] ServerStorage.Assets から個別アセット " .. unpackedCount .. " 件を展開しました")
+	end
+
+	-- 2. アセット名・色・形から配置エリアと建物判定を行う
+	local function isBuildingAsset(name)
+		local lower = string.lower(name)
+		return string.find(lower, "house") ~= nil
+			or string.find(lower, "cabin") ~= nil
+			or string.find(lower, "tower") ~= nil
+			or string.find(lower, "temple") ~= nil
+			or string.find(lower, "shrine") ~= nil
+			or string.find(lower, "building") ~= nil
+			or string.find(lower, "statue") ~= nil
+			or string.find(lower, "bridge") ~= nil
+	end
+
+	local function avgColorAndShape(obj)
+		local rSum, gSum, bSum, count = 0, 0, 0, 0
+		local function addPart(part)
+			if part:IsA("BasePart") and part.Transparency < 0.99 then
+				rSum = rSum + part.Color.R
+				gSum = gSum + part.Color.G
+				bSum = bSum + part.Color.B
+				count = count + 1
+			end
+		end
+		addPart(obj)
+		for _, desc in ipairs(obj:GetDescendants()) do
+			addPart(desc)
+		end
+		if count == 0 then
+			return 0.5, 0.5, 0.5
+		end
+		return rSum / count, gSum / count, bSum / count
+	end
+
+	local function targetZonesForAsset(obj)
+		local lower = string.lower(obj.Name)
+		-- まず名前キーワードで優先判定
+		if string.find(lower, "grass") or string.find(lower, "meadow") or string.find(lower, "bush") or string.find(lower, "flower") then
+			return { 1, 2 }
+		elseif string.find(lower, "beach") or string.find(lower, "palm") or string.find(lower, "coast") or string.find(lower, "sand") then
+			return { 3 }
+		elseif string.find(lower, "desert") or string.find(lower, "cactus") or string.find(lower, "dune") then
+			return { 4 }
+		elseif string.find(lower, "cave") or string.find(lower, "crystal") then
+			return { 5 }
+		elseif string.find(lower, "snow") or string.find(lower, "winter") or string.find(lower, "ice") then
+			return { 6 }
+		elseif string.find(lower, "volcano") or string.find(lower, "lava") or string.find(lower, "magma") or string.find(lower, "fire") then
+			return { 7 }
+		elseif string.find(lower, "mystic") or string.find(lower, "magic") or string.find(lower, "star") then
+			return { 8 }
+		elseif string.find(lower, "forest") or string.find(lower, "tree") or string.find(lower, "wood") or string.find(lower, "pine") then
+			return { 1, 2 }
+		elseif string.find(lower, "rock") or string.find(lower, "stone") then
+			return { 4, 5, 7 }
+		end
+		-- 名前で判断できない場合は平均カラーで雰囲気を推定
+		local r, g, b = avgColorAndShape(obj)
+		if r > 0.75 and g > 0.78 and b > 0.80 then
+			return { 6 } -- 雪
+		elseif (r > 0.55 and r > g * 1.45) or (r < 0.22 and g < 0.20 and b < 0.20) then
+			return { 7 } -- 火山
+		elseif b > g * 1.2 and r > g * 1.1 then
+			return { 8 } -- 最果て
+		elseif r > 0.62 and g > 0.48 and b < 0.48 then
+			return { 3, 4 } -- 海岸 / 砂漠
+		elseif math.abs(r - g) < 0.08 and math.abs(g - b) < 0.08 and r < 0.45 then
+			return { 5 } -- 洞窟
+		end
+		-- 判断に迷う汎用的な木や草は草原または森林
+		return { 1, 2 }
+	end
+
+	local function zoneBounds(zoneIdx)
+		local ranges = {
+			[1] = { 42, 214 },
+			[2] = { 270, 440 },
+			[3] = { 495, 665 },
+			[4] = { 720, 890 },
+			[5] = { 945, 1115 },
+			[6] = { 1170, 1340 },
+			[7] = { 1395, 1565 },
+			[8] = { 1620, 1815 },
+		}
+		return ranges[zoneIdx]
+	end
+
+	-- 薄い緑色の木や草を、エリアに合わせて自然な濃さ・深さに調整
+	-- 雪エリア（zoneIdx == 6）の木は葉を白くし、下の端だけ緑を残す
+	local function tuneFoliageColor(obj, zoneIdx)
+		local leafParts = {}
+		local minLeafY, maxLeafY = math.huge, -math.huge
+		local function collectPart(part)
+			if not part:IsA("BasePart") then
+				return
+			end
+			local c = part.Color
+			local lower = string.lower(part.Name)
+			local isLeafy = (c.G > c.R and c.G > c.B and c.G > 0.30)
+				or string.find(lower, "leaf") ~= nil
+				or string.find(lower, "foliage") ~= nil
+				or string.find(lower, "canopy") ~= nil
+				or string.find(lower, "bush") ~= nil
+			if isLeafy then
+				table.insert(leafParts, part)
+				if part.Position.Y < minLeafY then minLeafY = part.Position.Y end
+				if part.Position.Y > maxLeafY then maxLeafY = part.Position.Y end
+			end
+		end
+		collectPart(obj)
+		for _, desc in ipairs(obj:GetDescendants()) do
+			collectPart(desc)
+		end
+		local span = math.max(0.01, maxLeafY - minLeafY)
+		for _, part in ipairs(leafParts) do
+			if zoneIdx == 6 then
+				local rel = (part.Position.Y - minLeafY) / span
+				if rel < 0.35 then
+					part.Color = Color3.fromRGB(46, 102, 58)
+				else
+					part.Color = Color3.fromRGB(238, 246, 252)
+				end
+			elseif zoneIdx == 1 then
+				local c = part.Color
+				part.Color = Color3.new(
+					math.clamp(c.R * 0.78, 0, 1),
+					math.clamp(c.G * 0.88, 0, 1),
+					math.clamp(c.B * 0.68, 0, 1)
+				)
+			else
+				local c = part.Color
+				part.Color = Color3.new(
+					math.clamp(c.R * 0.62, 0, 1),
+					math.clamp(c.G * 0.76, 0, 1),
+					math.clamp(c.B * 0.56, 0, 1)
+				)
+			end
+		end
+	end
+
+	-- 実パーツのワールド座標から最も低いY座標（底面）を正確に求める
+	local function computeLowestVisibleY(obj)
+		local minY = math.huge
+		local function checkPart(part)
+			if not part:IsA("BasePart") or part.Transparency >= 0.99 then
+				return
+			end
+			local cf = part.CFrame
+			local half = part.Size * 0.5
+			local yExtent = math.abs(cf.RightVector.Y) * half.X
+				+ math.abs(cf.UpVector.Y) * half.Y
+				+ math.abs(cf.LookVector.Y) * half.Z
+			local bottomY = cf.Position.Y - yExtent
+			if bottomY < minY then
+				minY = bottomY
+			end
+		end
+		checkPart(obj)
+		for _, desc in ipairs(obj:GetDescendants()) do
+			checkPart(desc)
+		end
+		if minY == math.huge then
+			return 0
+		end
+		return minY
+	end
+
+	local rescuedVolcanoes = {}
+	local extractedRockMeshes = {}
+	local function collectRockMeshesFrom(rootObj)
+		for _, desc in ipairs(rootObj:GetDescendants()) do
+			if desc:IsA("MeshPart") and desc:FindFirstChildOfClass("SurfaceAppearance") then
+				local cloned = desc:Clone()
+				for _, ch in ipairs(cloned:GetChildren()) do
+					if not ch:IsA("SurfaceAppearance") then
+						ch:Destroy()
+					end
+				end
+				cloned.Anchored = true
+				cloned.CanCollide = true
+				cloned.CanQuery = true
+				cloned.CanTouch = true
+				table.insert(extractedRockMeshes, cloned)
+			end
+		end
+	end
+	local function destroyFreeAssetsIn(container)
+		if not container then return end
+		for _, desc in ipairs(container:GetDescendants()) do
+			if desc.Name == "FREEASSETS" then
+				desc:Destroy()
+			end
+		end
+	end
+	destroyFreeAssetsIn(world)
+	destroyFreeAssetsIn(workspace)
+	destroyFreeAssetsIn(assetsFolder)
+	local decoFolder = world:FindFirstChild("AssetLandscape")
+	if decoFolder then
+		for _, ch in ipairs(decoFolder:GetChildren()) do
+			local lower = string.lower(ch.Name)
+			if string.find(lower, "volcano", 1, true) then
+				for _, d in ipairs(ch:GetDescendants()) do
+					if d:IsA("BasePart") then d.Anchored = true end
+				end
+				if ch:IsA("BasePart") then ch.Anchored = true end
+				table.insert(rescuedVolcanoes, ch)
+				ch.Parent = world
+			elseif string.find(lower, "sketchfab_model", 1, true) or string.find(lower, "desert_rock", 1, true) then
+				collectRockMeshesFrom(ch)
+				ch:Destroy()
+			end
+		end
+		decoFolder:Destroy()
+	end
+	decoFolder = Instance.new("Folder")
+	decoFolder.Name = "AssetLandscape"
+	decoFolder.Parent = world
+	for _, v in ipairs(rescuedVolcanoes) do
+		v.Parent = decoFolder
+	end
+
+	local placed = {}
+	local mainSpawn = workspace:FindFirstChild("SpawnLocation")
+	for _, desc in ipairs(workspace:GetDescendants()) do
+		if desc:IsA("SpawnLocation") and desc ~= mainSpawn then
+			desc.Enabled = false
+		end
+	end
+	local spawnPos = (mainSpawn and mainSpawn:IsA("BasePart")) and mainSpawn.Position or Vector3.new(-35, -0.6, 0)
+	local function isClear(x, z, minSpacing)
+		-- 通路・安全地帯・スポーン周囲・鳥居・川・巣をしっかり避ける
+		if x < 24 or math.abs(z) < 28 then
+			return false
+		end
+		do
+			local sdx, sdz = x - spawnPos.X, z - spawnPos.Z
+			if sdx * sdx + sdz * sdz < 20 * 20 then
+				return false
+			end
+		end
+		for _, gate in ipairs(GATES) do
+			if math.abs(x - gate.x) < 22 then
+				return false
+			end
+		end
+		for _, obs in ipairs(obstacles) do
+			local dx, dz = x - obs.x, z - obs.z
+			if dx * dx + dz * dz < (obs.r + 10) ^ 2 then
+				return false
+			end
+		end
+		for _, nest in ipairs(nests or {}) do
+			local pos = nest.def and nest.def.position
+			if pos then
+				local dx, dz = x - pos.X, z - pos.Z
+				if dx * dx + dz * dz < 18 ^ 2 then
+					return false
+				end
+			end
+		end
+		for _, p in ipairs(placed) do
+			local dx, dz = x - p.x, z - p.z
+			if dx * dx + dz * dz < (minSpacing or 28) ^ 2 then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- エリア拡張に合わせて木・岩・石の障害物を増量（遮蔽として逃げ道に活用できる密度）
+	local ZONE_MAX_TOTAL = {
+		[1] = 8,  -- 草原
+		[2] = 12, -- 森林
+		[3] = 8,  -- 海岸
+		[4] = 7,  -- 砂漠
+		[5] = 7,  -- 洞窟
+		[6] = 8,  -- 雪
+		[7] = 7,  -- 火山
+		[8] = 7,  -- 最果て
+	}
+	-- 2.2. 不要な装飾パーツ（FlowerCluster / Rock / Mushroom / IceBlock 等）が万一 world に残っていれば削除
+	local unwantedWorldNames = {
+		FlowerCluster = true,
+		Rock = true,
+		MushroomStem = true,
+		MushroomCap = true,
+		GlowMushroomStem = true,
+		GlowMushroomCap = true,
+		IceBlock = true,
+		HillFlower = true,
+		WallVineLeaf = true,
+		Flower = true,
+		SeamShrub = true,
+		Bush = true,
+		SeamRock = true,
+		Mountain = true,
+		SeamSlab = true,
+		Cloud = true,
+		ShadowMountain = true,
+		SnowCap = true,
+		FloatingRock = true,
+		ZoneSign = true,
+	}
+	for _, ch in ipairs(world:GetChildren()) do
+		if unwantedWorldNames[ch.Name] then
+			ch:Destroy()
+		end
+	end
+
+	local function isVolcanoAsset(name)
+		return string.find(string.lower(name), "volcano") ~= nil
+	end
+	local function isHillAsset(name)
+		return string.find(string.lower(name), "hill") ~= nil
+	end
+	local function isCaveRockAsset(name)
+		local lower = string.lower(name)
+		return string.find(lower, "rocks_cave") ~= nil
+			or string.find(lower, "caverock") ~= nil
+			or string.find(lower, "cave_rock") ~= nil
+	end
+	local function isWaterfallAsset(name)
+		local lower = string.lower(name)
+		return string.find(lower, "water fall") ~= nil
+			or string.find(lower, "waterfall") ~= nil
+	end
+
+	local function tintHillToZone(obj, zIdx)
+		local colors = {
+			[1] = { col = Color3.fromRGB(98, 148, 72),  mat = Enum.Material.Grass },
+			[2] = { col = Color3.fromRGB(64, 108, 58),  mat = Enum.Material.LeafyGrass },
+			[3] = { col = Color3.fromRGB(205, 188, 142),mat = Enum.Material.Sand },
+			[4] = { col = Color3.fromRGB(196, 152, 98), mat = Enum.Material.Sandstone },
+			[5] = { col = Color3.fromRGB(92, 94, 104),  mat = Enum.Material.Slate },
+			[6] = { col = Color3.fromRGB(228, 236, 245),mat = Enum.Material.Snow },
+			[7] = { col = Color3.fromRGB(68, 52, 48),   mat = Enum.Material.Basalt },
+			[8] = { col = Color3.fromRGB(98, 82, 138),  mat = Enum.Material.Slate },
+		}
+		local st = colors[zIdx] or colors[1]
+		local function paintPart(part)
+			if part:IsA("BasePart") and part.Transparency < 0.99 then
+				part.Color = st.col
+				part.Material = st.mat
+			end
+		end
+		paintPart(obj)
+		for _, desc in ipairs(obj:GetDescendants()) do
+			paintPart(desc)
+		end
+	end
+
+	local volcanoTpls = {}
+	local hillTpls = {}
+	local caveRockTpls = {}
+	local waterfallTpls = {}
+	local zoneTotalCount = {}
+	local placedCounts = {}
+	local totalPlaced = 0
+	local function isVolcanoRockChunk(obj)
+		local lower = string.lower(obj.Name)
+		if string.find(lower, "sketchfab_model", 1, true) or string.find(lower, "desert_rock", 1, true) then
+			return true
+		end
+		return false
+	end
+	-- 地面（Groundパーツ）の上面は Y=0.0。VolcanoやHill・谷の接地は Y=0.0 基準で合わせる
+	local visualGroundY = 0.0
+	for _, tpl in ipairs(templateOrder) do
+		local name = tpl.Name
+		if isVolcanoRockChunk(tpl) then
+			-- v14_asset: 火山地帯の岩の塊は配置しない
+		elseif isVolcanoAsset(name) then
+			table.insert(volcanoTpls, tpl)
+		elseif isHillAsset(name) then
+			table.insert(hillTpls, tpl)
+		elseif isCaveRockAsset(name) then
+			table.insert(caveRockTpls, tpl)
+		elseif isWaterfallAsset(name) then
+			table.insert(waterfallTpls, tpl)
+		else
+			local building = isBuildingAsset(name)
+			local zoneList = targetZonesForAsset(tpl)
+			local minSpacing = building and 32 or 18
+			local origPivotRot = tpl:IsA("Model") and tpl:GetPivot().Rotation or tpl.CFrame.Rotation
+
+			for _, zIdx in ipairs(zoneList) do
+				local bounds = zoneBounds(zIdx)
+				local cap = ZONE_MAX_TOTAL[zIdx] or 6
+				local used = zoneTotalCount[zIdx] or 0
+				if bounds and used < cap then
+					for _attempt = 1, 35 do
+						local x = rng:NextNumber(bounds[1], bounds[2])
+						local side = rng:NextInteger(0, 1) == 0 and -1 or 1
+						local z = side * rng:NextNumber(36, 98)
+						if isClear(x, z, minSpacing) then
+							local obj = tpl:Clone()
+							local isSoftFoliage = string.find(string.lower(name), "flower") ~= nil
+								or string.find(string.lower(name), "grass") ~= nil
+							local shouldCollide = not isSoftFoliage
+							if obj:IsA("Model") then
+								if not building then
+									local scale = rng:NextNumber(0.88, 1.12)
+									pcall(function()
+										obj:ScaleTo(obj:GetScale() * scale)
+									end)
+								end
+								-- 元の垂直軸（origPivotRot）を保持したままY軸のみ回転
+								local yaw = math.rad(rng:NextNumber(0, 360))
+								obj:PivotTo(CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0) * origPivotRot)
+								-- 全パーツの実際の最下端Yを計測して地面上面に確実に接地（-0.25で浮き防止）
+								local lowestY = computeLowestVisibleY(obj)
+								obj:PivotTo(obj:GetPivot() + Vector3.new(0, (visualGroundY - 0.25) - lowestY, 0))
+								for _, desc in ipairs(obj:GetDescendants()) do
+									if desc:IsA("BasePart") then
+										desc.Anchored = true
+										desc.CanCollide = shouldCollide
+										desc.CanQuery = shouldCollide
+										desc.CanTouch = shouldCollide
+									end
+								end
+							else
+								obj.Anchored = true
+								obj.CanCollide = shouldCollide
+								obj.CanQuery = shouldCollide
+								obj.CanTouch = shouldCollide
+								local yaw = math.rad(rng:NextNumber(0, 360))
+								obj.CFrame = CFrame.new(x, visualGroundY, z) * CFrame.Angles(0, yaw, 0) * origPivotRot
+								local lowestY = computeLowestVisibleY(obj)
+								obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.25) - lowestY, 0)
+							end
+							tuneFoliageColor(obj, zIdx)
+							obj.Parent = decoFolder
+							table.insert(placed, { x = x, z = z })
+							placedCounts[name] = (placedCounts[name] or 0) + 1
+							zoneTotalCount[zIdx] = used + 1
+							totalPlaced = totalPlaced + 1
+							break
+						end
+					end
+				end
+			end
+		end
+	end
+
+	-- 2.25. 元の円柱丘（Hill / HillRamp）は見た目・当たり判定とも完全に無効化し、AssetHill へ入れ替え
+	for _, ch in ipairs(world:GetChildren()) do
+		if ch:IsA("BasePart") and (ch.Name == "Hill" or ch.Name == "HillRamp") then
+			ch.Transparency = 1
+			ch.CanCollide = false
+			ch.CanTouch = false
+			ch.CanQuery = false
+			ch.CastShadow = false
+		end
+	end
+
+	-- 2.3. 火山（Volcano）はStudio側で手動調整するため、起動時に再生成・位置上書きしない
+	local placedVolcanoes = #rescuedVolcanoes
+	-- （元の位置にある火山は Anchored = true のまま維持）
+
+	-- 2.4. 丘アセット（Hill / Hills_snow 等）は配置はそのままに、スピード感を損なわないよう高さを低く調整
+	local function flattenHillHeight(obj, yRatio)
+		local lowestY = computeLowestVisibleY(obj)
+		local function squashPart(part)
+			if not part:IsA("BasePart") then return end
+			local relY = part.Position.Y - lowestY
+			part.Size = Vector3.new(part.Size.X, math.max(0.6, part.Size.Y * yRatio), part.Size.Z)
+			local rot = part.CFrame - part.CFrame.Position
+			part.CFrame = CFrame.new(part.Position.X, lowestY + relY * yRatio, part.Position.Z) * rot
+		end
+		squashPart(obj)
+		for _, desc in ipairs(obj:GetDescendants()) do
+			squashPart(desc)
+		end
+	end
+
+	local placedAssetHills = 0
+	if #hillTpls > 0 then
+		for zIdx = 1, 8 do
+			local bounds = zoneBounds(zIdx)
+			if bounds then
+				local targetCount = rng:NextInteger(2, 3)
+				local got = 0
+				for _attempt = 1, 50 do
+					if got >= targetCount then break end
+					local x = rng:NextNumber(bounds[1], bounds[2])
+					local side = rng:NextInteger(0, 1) == 0 and -1 or 1
+					local z = side * rng:NextNumber(42, 92)
+					if isClear(x, z, 26) then
+						local tpl = hillTpls[rng:NextInteger(1, #hillTpls)]
+						local origPivotRot = tpl:IsA("Model") and tpl:GetPivot().Rotation or tpl.CFrame.Rotation
+						local obj = tpl:Clone()
+						if obj:IsA("Model") then
+							local scale = rng:NextNumber(0.45, 0.55)
+							pcall(function()
+								obj:ScaleTo(obj:GetScale() * scale)
+							end)
+							local yaw = math.rad(rng:NextNumber(0, 360))
+							obj:PivotTo(CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0) * origPivotRot)
+							flattenHillHeight(obj, 0.52)
+							local lowestY = computeLowestVisibleY(obj)
+							obj:PivotTo(obj:GetPivot() + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0))
+							for _, desc in ipairs(obj:GetDescendants()) do
+								if desc:IsA("BasePart") then
+									desc.Anchored = true
+									desc.CanCollide = true
+								end
+							end
+						else
+							obj.Anchored = true
+							obj.CanCollide = true
+							obj.Size = Vector3.new(obj.Size.X * 0.5, math.max(0.6, obj.Size.Y * 0.26), obj.Size.Z * 0.5)
+							obj.CFrame = CFrame.new(x, visualGroundY, z) * origPivotRot
+							local lowestY = computeLowestVisibleY(obj)
+							obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0)
+						end
+						tintHillToZone(obj, zIdx)
+						obj.Parent = decoFolder
+						table.insert(placed, { x = x, z = z })
+						got = got + 1
+						placedAssetHills = placedAssetHills + 1
+						totalPlaced = totalPlaced + 1
+					end
+				end
+			end
+		end
+	end
+
+	local function tintColorEarly(baseColor, delta)
+		return Color3.new(
+			math.clamp(baseColor.R + delta, 0, 1),
+			math.clamp(baseColor.G + delta, 0, 1),
+			math.clamp(baseColor.B + delta, 0, 1)
+		)
+	end
+
+	-- 2.41. 谷（窪地）を各エリアに自然に追加（通行不能・ハマり込み防止のため段差なし・CanCollide=false）
+	local placedValleys = 0
+	do
+		local valleyFolder = world:FindFirstChild("AssetValleys")
+		if valleyFolder then valleyFolder:Destroy() end
+		valleyFolder = Instance.new("Folder")
+		valleyFolder.Name = "AssetValleys"
+		valleyFolder.Parent = world
+
+		local valleyStyles = {
+			[1] = { floor = Color3.fromRGB(58, 92, 48),   rim = Color3.fromRGB(82, 122, 62),  fMat = Enum.Material.Mud,       rMat = Enum.Material.Grass },
+			[2] = { floor = Color3.fromRGB(44, 68, 42),   rim = Color3.fromRGB(60, 92, 52),   fMat = Enum.Material.Mud,       rMat = Enum.Material.LeafyGrass },
+			[3] = { floor = Color3.fromRGB(168, 152, 114),rim = Color3.fromRGB(204, 186, 138),fMat = Enum.Material.Sand,      rMat = Enum.Material.Sandstone },
+			[4] = { floor = Color3.fromRGB(148, 108, 68), rim = Color3.fromRGB(186, 140, 88), fMat = Enum.Material.Sandstone, rMat = Enum.Material.Sand },
+			[5] = { floor = Color3.fromRGB(48, 50, 58),   rim = Color3.fromRGB(82, 84, 94),   fMat = Enum.Material.Slate,     rMat = Enum.Material.Rock },
+			[6] = { floor = Color3.fromRGB(178, 202, 224),rim = Color3.fromRGB(220, 232, 244),fMat = Enum.Material.Ice,       rMat = Enum.Material.Snow },
+			[7] = { floor = Color3.fromRGB(42, 30, 28),   rim = Color3.fromRGB(72, 50, 44),   fMat = Enum.Material.Basalt,    rMat = Enum.Material.Rock },
+			[8] = { floor = Color3.fromRGB(52, 42, 86),   rim = Color3.fromRGB(88, 72, 132),  fMat = Enum.Material.Slate,     rMat = Enum.Material.Basalt },
+		}
+
+		for zIdx = 1, 8 do
+			local bounds = zoneBounds(zIdx)
+			local st = valleyStyles[zIdx] or valleyStyles[1]
+			if bounds then
+				local targetValleys = rng:NextInteger(3, 4)
+				local got = 0
+				for _attempt = 1, 55 do
+					if got >= targetValleys then break end
+					local vx = rng:NextNumber(bounds[1] + 8, bounds[2] - 8)
+					local side = rng:NextInteger(0, 1) == 0 and -1 or 1
+					local vz = side * rng:NextNumber(42, 88)
+					if isClear(vx, vz, 26) then
+						local rx = rng:NextNumber(20, 30)
+						local rz = rng:NextNumber(16, 22)
+						local yaw = rng:NextNumber(0, math.pi * 2)
+						-- すり鉢状の谷（外側がやや高く、内側に向けて段階的に下がる）
+						local rimRing = Instance.new("Part")
+						rimRing.Name = "ValleyOuterStep_" .. zIdx .. "_" .. (got + 1)
+						rimRing.Shape = Enum.PartType.Cylinder
+						rimRing.Size = Vector3.new(0.45, rz * 1.15, rx * 1.15)
+						rimRing.Material = st.rMat
+						rimRing.Color = tintColorEarly(st.rim, -0.02)
+						rimRing.Anchored = true
+						rimRing.CanCollide = false
+						rimRing.CanTouch = false
+						rimRing.CanQuery = false
+						rimRing.CFrame = CFrame.new(vx, 0.22, vz) * CFrame.Angles(0, yaw, math.rad(90))
+						rimRing.Parent = valleyFolder
+
+						local midRing = Instance.new("Part")
+						midRing.Name = "ValleyMidStep_" .. zIdx .. "_" .. (got + 1)
+						midRing.Shape = Enum.PartType.Cylinder
+						midRing.Size = Vector3.new(0.32, rz * 0.88, rx * 0.88)
+						midRing.Material = st.fMat
+						midRing.Color = tintColorEarly(st.floor, 0.04)
+						midRing.Anchored = true
+						midRing.CanCollide = false
+						midRing.CanTouch = false
+						midRing.CanQuery = false
+						midRing.CFrame = CFrame.new(vx, 0.34, vz) * CFrame.Angles(0, yaw, math.rad(90))
+						midRing.Parent = valleyFolder
+
+						local basin = Instance.new("Part")
+						basin.Name = "ValleyBasin_" .. zIdx .. "_" .. (got + 1)
+						basin.Shape = Enum.PartType.Cylinder
+						basin.Size = Vector3.new(0.18, rz * 0.62, rx * 0.62)
+						basin.Material = st.fMat
+						basin.Color = tintColorEarly(st.floor, -0.06)
+						basin.Anchored = true
+						basin.CanCollide = false
+						basin.CanTouch = false
+						basin.CanQuery = false
+						basin.CFrame = CFrame.new(vx, 0.40, vz) * CFrame.Angles(0, yaw, math.rad(90))
+						basin.Parent = valleyFolder
+
+						-- 窪地の外周になだらかな高低差を作る土手（通り抜け可能でハマらない）
+						for k = 1, 8 do
+							local ang = yaw + (k - 1) * (math.pi * 2 / 8) + rng:NextNumber(-0.14, 0.14)
+							local ox = math.cos(ang) * (rx * 0.56)
+							local oz = math.sin(ang) * (rz * 0.56)
+							local rim = Instance.new("Part")
+							rim.Name = "ValleyRim"
+							rim.Shape = Enum.PartType.Ball
+							local rw = rng:NextNumber(10, 16)
+							local rh = rng:NextNumber(2.8, 4.4)
+							local rd = rng:NextNumber(7, 12)
+							rim.Size = Vector3.new(rw, rh, rd)
+							rim.Material = st.rMat
+							rim.Color = tintColorEarly(st.rim, rng:NextNumber(-0.05, 0.05))
+							rim.Anchored = true
+							rim.CanCollide = false
+							rim.CanTouch = false
+							rim.CanQuery = false
+							rim.CFrame = CFrame.new(vx + ox, rh * 0.18, vz + oz) * CFrame.Angles(0, ang, 0)
+							rim.Parent = valleyFolder
+						end
+
+						table.insert(placed, { x = vx, z = vz })
+						got = got + 1
+						placedValleys = placedValleys + 1
+					end
+				end
+			end
+		end
+	end
+
+	-- 2.42. Sketchfab_model の塊は残さず、中の個別 MeshPart（SurfaceAppearance付き）だけを抜き出して分散配置
+	local placedVolcanoRocks = 0
+	do
+		for _, ch in ipairs(decoFolder:GetChildren()) do
+			local lower = string.lower(ch.Name)
+			if string.find(lower, "sketchfab_model", 1, true) or string.find(lower, "desert_rock", 1, true) then
+				collectRockMeshesFrom(ch)
+				ch:Destroy()
+			end
+		end
+		for _, ch in ipairs(workspace:GetChildren()) do
+			local lower = string.lower(ch.Name)
+			if string.find(lower, "sketchfab_model", 1, true) or string.find(lower, "desert_rock", 1, true) then
+				collectRockMeshesFrom(ch)
+				ch:Destroy()
+			end
+		end
+		for _, tpl in ipairs(templateOrder) do
+			if isVolcanoRockChunk(tpl) then
+				collectRockMeshesFrom(tpl)
+			end
+		end
+		if #extractedRockMeshes > 0 then
+			local rockZones = { 7, 4 }
+			local targetRocks = math.min(18, #extractedRockMeshes)
+			for rIdx = 1, targetRocks do
+				local rockPart = extractedRockMeshes[rIdx]
+				local zIdx = rockZones[((rIdx - 1) % #rockZones) + 1]
+				local bounds = zoneBounds(zIdx)
+				if bounds then
+					for _attempt = 1, 40 do
+						local x = rng:NextNumber(bounds[1], bounds[2])
+						local side = rng:NextInteger(0, 1) == 0 and -1 or 1
+						local z = side * rng:NextNumber(40, 96)
+						if isClear(x, z, 18) then
+							local yaw = math.rad(rng:NextNumber(0, 360))
+							local scale = rng:NextNumber(0.75, 1.15)
+							rockPart.Size = rockPart.Size * scale
+							rockPart.Anchored = true
+							rockPart.CanCollide = true
+							rockPart.CanQuery = true
+							rockPart.CanTouch = true
+							rockPart.CFrame = CFrame.new(x, visualGroundY, z) * CFrame.Angles(0, yaw, 0)
+							local lowestY = computeLowestVisibleY(rockPart)
+							rockPart.CFrame = rockPart.CFrame + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0)
+							rockPart.Parent = decoFolder
+							table.insert(placed, { x = x, z = z })
+							placedVolcanoRocks = placedVolcanoRocks + 1
+							totalPlaced = totalPlaced + 1
+							break
+						end
+					end
+				end
+			end
+			for rIdx = targetRocks + 1, #extractedRockMeshes do
+				extractedRockMeshes[rIdx]:Destroy()
+			end
+		end
+	end
+
+	-- 2.45. 洞窟エリアの rocks_cave を個別パーツとして壁際・空きスペースに分散配置
+	local placedCaveRocks = 0
+	if #caveRockTpls > 0 then
+		local caveParts = {}
+		for _, tpl in ipairs(caveRockTpls) do
+			if tpl:IsA("Model") then
+				local subFound = false
+				for _, ch in ipairs(tpl:GetChildren()) do
+					if ch:IsA("Model") or ch:IsA("BasePart") then
+						table.insert(caveParts, ch)
+						subFound = true
+					end
+				end
+				if not subFound then
+					table.insert(caveParts, tpl)
+				end
+			else
+				table.insert(caveParts, tpl)
+			end
+		end
+		local cBounds = zoneBounds(5)
+		if cBounds and #caveParts > 0 then
+			local targetCaveRocks = math.min(8, math.max(5, #caveParts))
+			for _k = 1, targetCaveRocks do
+				local tpl = caveParts[rng:NextInteger(1, #caveParts)]
+				for _attempt = 1, 40 do
+					local x = rng:NextNumber(cBounds[1], cBounds[2])
+					local side = rng:NextInteger(0, 1) == 0 and -1 or 1
+					local z = side * rng:NextNumber(52, 99)
+					if isClear(x, z, 18) then
+						local origPivotRot = tpl:IsA("Model") and tpl:GetPivot().Rotation or tpl.CFrame.Rotation
+						local obj = tpl:Clone()
+						if obj:IsA("Model") then
+							local scale = rng:NextNumber(0.72, 1.08)
+							pcall(function()
+								obj:ScaleTo(obj:GetScale() * scale)
+							end)
+							local yaw = math.rad(rng:NextNumber(0, 360))
+							obj:PivotTo(CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0) * origPivotRot)
+							local lowestY = computeLowestVisibleY(obj)
+							obj:PivotTo(obj:GetPivot() + Vector3.new(0, (groundTopY - 0.25) - lowestY, 0))
+							for _, desc in ipairs(obj:GetDescendants()) do
+								if desc:IsA("BasePart") then
+									desc.Anchored = true
+									desc.CanCollide = true
+									desc.CanQuery = true
+									desc.CanTouch = true
+								end
+							end
+						else
+							obj.Anchored = true
+							obj.CanCollide = true
+							obj.CanQuery = true
+							obj.CanTouch = true
+							obj.CFrame = CFrame.new(x, visualGroundY, z) * CFrame.Angles(0, math.rad(rng:NextNumber(0, 360)), 0) * origPivotRot
+							local lowestY = computeLowestVisibleY(obj)
+							obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0)
+						end
+						obj.Parent = decoFolder
+						table.insert(placed, { x = x, z = z })
+						placedCaveRocks = placedCaveRocks + 1
+						totalPlaced = totalPlaced + 1
+						break
+					end
+				end
+			end
+		end
+	end
+
+	-- 2.48. Water Fall（滝）を洞窟ではなく森林エリア北側の崖際へ自然配置
+	local placedWaterfall = 0
+	if #waterfallTpls > 0 then
+		local tpl = waterfallTpls[1]
+		local origPivotRot = tpl:IsA("Model") and tpl:GetPivot().Rotation or tpl.CFrame.Rotation
+		local obj = tpl:Clone()
+		local wx, wz = 304, -101
+		if obj:IsA("Model") then
+			local scale = 0.85
+			pcall(function()
+				obj:ScaleTo(obj:GetScale() * scale)
+			end)
+			obj:PivotTo(CFrame.new(wx, 0, wz) * origPivotRot)
+			local lowestY = computeLowestVisibleY(obj)
+			obj:PivotTo(obj:GetPivot() + Vector3.new(0, (groundTopY - 0.2) - lowestY, 0))
+			for _, desc in ipairs(obj:GetDescendants()) do
+				if desc:IsA("BasePart") then
+					desc.Anchored = true
+					desc.CanCollide = false
+				end
+			end
+		else
+			obj.Anchored = true
+			obj.CanCollide = false
+			obj.CFrame = CFrame.new(wx, groundTopY, wz) * origPivotRot
+			local lowestY = computeLowestVisibleY(obj)
+			obj.CFrame = obj.CFrame + Vector3.new(0, (groundTopY - 0.2) - lowestY, 0)
+		end
+		obj.Parent = decoFolder
+		table.insert(placed, { x = wx, z = wz })
+		placedWaterfall = 1
+		totalPlaced = totalPlaced + 1
+	end
+
+	if placedVolcanoes > 0 or placedAssetHills > 0 or placedCaveRocks > 0 or placedWaterfall > 0 then
+		print("[文字を盗め v14_asset] 火山=" .. placedVolcanoes
+			.. " / 丘アセット=" .. placedAssetHills
+			.. " / 洞窟岩分散=" .. placedCaveRocks
+			.. " / 滝移動=" .. placedWaterfall)
+	end
+
+	-- 2.5. 元の ImportedAssets の木の跡地（7か所）に、エリアに合う追加アセットの木を補完配置
+	local function pickReplacementTemplate(zIdx)
+		local candidates = {}
+		local fallback = {}
+		for _, tpl in ipairs(templateOrder) do
+			if not isBuildingAsset(tpl.Name) then
+				local lower = string.lower(tpl.Name)
+				local looksTree = string.find(lower, "tree") ~= nil
+					or string.find(lower, "pine") ~= nil
+					or string.find(lower, "palm") ~= nil
+					or string.find(lower, "forest") ~= nil
+					or string.find(lower, "wood") ~= nil
+					or string.find(lower, "cactus") ~= nil
+				if looksTree then
+					table.insert(fallback, tpl)
+					local zList = targetZonesForAsset(tpl)
+					for _, tz in ipairs(zList) do
+						if tz == zIdx then
+							table.insert(candidates, tpl)
+							break
+						end
+					end
+				end
+			end
+		end
+		if #candidates > 0 then
+			return candidates[rng:NextInteger(1, #candidates)]
+		elseif #fallback > 0 then
+			return fallback[rng:NextInteger(1, #fallback)]
+		elseif #templateOrder > 0 then
+			return templateOrder[rng:NextInteger(1, #templateOrder)]
+		end
+		return nil
+	end
+
+	local function zoneIndexAtX(x)
+		if x < 242 then return 1
+		elseif x < 467 then return 2
+		elseif x < 692 then return 3
+		elseif x < 917 then return 4
+		elseif x < 1142 then return 5
+		elseif x < 1367 then return 6
+		elseif x < 1592 then return 7
+		else return 8
+		end
+	end
+
+	local replacedOldTrees = 0
+	for _, spot in ipairs(OLD_IMPORTED_TREE_SPOTS) do
+		local sx, sz = spot[1], spot[2]
+		if isClear(sx, sz, 18) then
+			local zIdx = zoneIndexAtX(sx)
+			local tpl = pickReplacementTemplate(zIdx)
+			if tpl then
+				local origPivotRot = tpl:IsA("Model") and tpl:GetPivot().Rotation or tpl.CFrame.Rotation
+				local obj = tpl:Clone()
+				if obj:IsA("Model") then
+					local scale = rng:NextNumber(0.92, 1.12)
+					pcall(function()
+						obj:ScaleTo(obj:GetScale() * scale)
+					end)
+					local yaw = math.rad(rng:NextNumber(0, 360))
+					obj:PivotTo(CFrame.new(sx, 0, sz) * CFrame.Angles(0, yaw, 0) * origPivotRot)
+					local lowestY = computeLowestVisibleY(obj)
+					obj:PivotTo(obj:GetPivot() + Vector3.new(0, (groundTopY - 0.2) - lowestY, 0))
+					for _, desc in ipairs(obj:GetDescendants()) do
+						if desc:IsA("BasePart") then
+							desc.Anchored = true
+							desc.CanCollide = true
+							desc.CanQuery = true
+							desc.CanTouch = true
+						end
+					end
+				else
+					obj.Anchored = true
+					obj.CanCollide = true
+					obj.CanQuery = true
+					obj.CanTouch = true
+					local yaw = math.rad(rng:NextNumber(0, 360))
+					obj.CFrame = CFrame.new(sx, visualGroundY, sz) * CFrame.Angles(0, yaw, 0) * origPivotRot
+					local lowestY = computeLowestVisibleY(obj)
+					obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.25) - lowestY, 0)
+				end
+				tuneFoliageColor(obj, zIdx)
+				obj.Parent = decoFolder
+				table.insert(placed, { x = sx, z = sz })
+				replacedOldTrees = replacedOldTrees + 1
+				totalPlaced = totalPlaced + 1
+			end
+		end
+	end
+
+	-- 3. 地面の質感（Material）設定・エリア境界の継ぎ目ぼかし・岩積み/崖風の外周壁
+	-- ※FallbackGround の位置・サイズ・当たり判定やスポーン高さは一切変更しない
+	local zoneGroundMaterials = {
+		[1] = { primary = Enum.Material.Grass,     secondary = Enum.Material.LeafyGrass, color = Color3.fromRGB(92, 130, 74),   accent = Color3.fromRGB(70, 112, 58) },
+		[2] = { primary = Enum.Material.LeafyGrass,secondary = Enum.Material.Mud,        color = Color3.fromRGB(64, 98, 62),    accent = Color3.fromRGB(82, 64, 48) },
+		[3] = { primary = Enum.Material.Sand,      secondary = Enum.Material.Sandstone,  color = Color3.fromRGB(205, 188, 145), accent = Color3.fromRGB(178, 158, 118) },
+		[4] = { primary = Enum.Material.Sandstone, secondary = Enum.Material.Sand,       color = Color3.fromRGB(190, 145, 92),  accent = Color3.fromRGB(164, 118, 72) },
+		[5] = { primary = Enum.Material.Slate,     secondary = Enum.Material.Rock,       color = Color3.fromRGB(72, 74, 82),    accent = Color3.fromRGB(96, 98, 108) },
+		[6] = { primary = Enum.Material.Snow,      secondary = Enum.Material.Ice,        color = Color3.fromRGB(218, 228, 240), accent = Color3.fromRGB(165, 212, 238) },
+		[7] = { primary = Enum.Material.Basalt,    secondary = Enum.Material.CrackedLava,color = Color3.fromRGB(58, 44, 42),    accent = Color3.fromRGB(190, 72, 32) },
+		[8] = { primary = Enum.Material.Slate,     secondary = Enum.Material.Basalt,     color = Color3.fromRGB(78, 62, 118),   accent = Color3.fromRGB(128, 105, 215) },
+	}
+
+	local function zoneAtX(x)
+		if x < 242 then return 1
+		elseif x < 467 then return 2
+		elseif x < 692 then return 3
+		elseif x < 917 then return 4
+		elseif x < 1142 then return 5
+		elseif x < 1367 then return 6
+		elseif x < 1592 then return 7
+		else return 8
+		end
+	end
+
+	-- 3a. 各エリア地面（Ground）に標準Materialを適用（SmoothPlastic / Stud感を解消）
+	local updatedGrounds = 0
+	for _, ch in ipairs(world:GetChildren()) do
+		if ch:IsA("BasePart") and ch.Name == "Ground" then
+			local zIdx = zoneAtX(ch.Position.X)
+			local zm = zoneGroundMaterials[zIdx]
+			if zm then
+				ch.MaterialVariant = ""
+				ch.Material = zm.primary
+				updatedGrounds = updatedGrounds + 1
+			end
+		end
+	end
+
+	-- 3b. エリア同士の境界線（直線）を岩・土塊・低木・丸太で自然にぼかす
+	local seamFolder = world:FindFirstChild("ZoneSeamBlend")
+	if seamFolder then
+		seamFolder:Destroy()
+	end
+	seamFolder = Instance.new("Folder")
+	seamFolder.Name = "ZoneSeamBlend"
+	seamFolder.Parent = world
+
+	local function tintColor(baseColor, delta)
+		return Color3.new(
+			math.clamp(baseColor.R + delta, 0, 1),
+			math.clamp(baseColor.G + delta, 0, 1),
+			math.clamp(baseColor.B + delta, 0, 1)
+		)
+	end
+
+	local function isSeamSafe(x, z)
+		-- 通路・安全地帯・鳥居・巣の邪魔にならない端・周囲のみ
+		if x < 20 or math.abs(z) < 30 or math.abs(z) > 104 then
+			return false
+		end
+		for _, nest in ipairs(nests or {}) do
+			local pos = nest.def and nest.def.position
+			if pos then
+				local dx, dz = x - pos.X, z - pos.Z
+				if dx * dx + dz * dz < 16 ^ 2 then
+					return false
+				end
+			end
+		end
+		for _, gate in ipairs(GATES) do
+			if math.abs(x - gate.x) < 12 and math.abs(z) < 34 then
+				return false
+			end
+		end
+		return true
+	end
+
+	local seamCount = 0
+	local seamXs = { 242, 467, 692, 917, 1142, 1367, 1592 }
+	for i, bx in ipairs(seamXs) do
+		local leftStyle = zoneGroundMaterials[i]
+		local rightStyle = zoneGroundMaterials[i + 1]
+		for _, side in ipairs({ -1, 1 }) do
+			-- 各境界の南北サイドに10個ずつ自然に散らす
+			for _k = 1, 10 do
+				local sx = bx + rng:NextNumber(-8, 8)
+				local sz = side * rng:NextNumber(32, 102)
+				if isSeamSafe(sx, sz) then
+					local useRight = rng:NextNumber() > 0.5
+					local st = useRight and rightStyle or leftStyle
+					local kind = rng:NextInteger(1, 4)
+					local p = Instance.new("Part")
+					p.Anchored = true
+					p.CanCollide = false
+					p.CanTouch = false
+					p.CanQuery = false
+					p.TopSurface = Enum.SurfaceType.Smooth
+					p.BottomSurface = Enum.SurfaceType.Smooth
+
+					if kind == 1 then
+						-- 不要装飾のため一時停止（v14_asset: SeamRock）
+						p:Destroy()
+						p = nil
+					elseif kind == 2 then
+						-- 土塊・地形の段差クッション
+						p.Name = "SeamMound"
+						local w = rng:NextNumber(9, 17)
+						local h = rng:NextNumber(1.0, 2.4)
+						local d = rng:NextNumber(7, 13)
+						p.Shape = Enum.PartType.Ball
+						p.Size = Vector3.new(w, h, d)
+						p.Material = st.secondary
+						p.Color = tintColor(st.color, rng:NextNumber(-0.06, 0.06))
+						p.CFrame = CFrame.new(sx, h * 0.06, sz)
+							* CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+					elseif kind == 3 then
+						-- 低木または結晶アクセント（エリアに合わせる）
+						if i == 7 then
+							p.Name = "SeamCrystal"
+							local h = rng:NextNumber(3.0, 6.0)
+							p.Size = Vector3.new(rng:NextNumber(1.2, 2.4), h, rng:NextNumber(1.2, 2.4))
+							p.Material = (rng:NextNumber() > 0.5) and Enum.Material.Neon or Enum.Material.ForceField
+							p.Transparency = (p.Material == Enum.Material.ForceField) and 0.25 or 0.15
+							p.Color = st.accent
+							p.CFrame = CFrame.new(sx, h * 0.35, sz)
+								* CFrame.Angles(rng:NextNumber(-0.22, 0.22), rng:NextNumber(0, math.pi * 2), rng:NextNumber(-0.22, 0.22))
+						elseif i <= 2 then
+							-- 不要装飾のため一時停止（v14_asset: SeamShrub）
+							p:Destroy()
+							p = nil
+						else
+							-- 不要装飾のため一時停止（v14_asset: SeamSlab）
+							p:Destroy()
+							p = nil
+						end
+					else
+						-- 丸太（草原〜森林）または溶岩/氷アクセント（奥のエリア）
+						if i <= 2 then
+							p.Name = "SeamLog"
+							p.Shape = Enum.PartType.Cylinder
+							local len = rng:NextNumber(6, 11)
+							local dia = rng:NextNumber(1.6, 2.6)
+							p.Size = Vector3.new(len, dia, dia)
+							p.Material = Enum.Material.Wood
+							p.Color = tintColor(Color3.fromRGB(108, 76, 48), rng:NextNumber(-0.08, 0.08))
+							p.CFrame = CFrame.new(sx, dia * 0.34, sz)
+								* CFrame.Angles(0, rng:NextNumber(0, math.pi), math.rad(rng:NextNumber(-6, 6)))
+						else
+							p.Name = "SeamAccentRock"
+							local h = rng:NextNumber(2.0, 4.4)
+							p.Size = Vector3.new(rng:NextNumber(4, 7), h, rng:NextNumber(4, 7))
+							p.Material = (i == 5 and Enum.Material.Ice) or (i == 6 and Enum.Material.CrackedLava) or st.secondary
+							p.Color = tintColor(st.accent, rng:NextNumber(-0.06, 0.06))
+							p.CFrame = CFrame.new(sx, h * 0.25, sz)
+								* CFrame.Angles(rng:NextNumber(-0.16, 0.16), rng:NextNumber(0, math.pi * 2), rng:NextNumber(-0.16, 0.16))
+						end
+					end
+
+					if p then
+						p.Parent = seamFolder
+						seamCount = seamCount + 1
+					end
+				end
+			end
+		end
+	end
+
+	-- 3c. 外周の壁を「単色の板」から「岩積み・崖」風にする
+	-- （見えない当たり判定壁で隙間抜けを完全に防ぎつつ、手前に岩・崖ブロックをランダム積層）
+	local wallFolder = world:FindFirstChild("PerimeterWalls")
+	if wallFolder then
+		wallFolder:Destroy()
+	end
+	wallFolder = Instance.new("Folder")
+	wallFolder.Name = "PerimeterWalls"
+	wallFolder.Parent = world
+
+	local WALL_H = 42
+	local WALL_T = 6
+	local function makeBarrier(name, size, pos)
+		local p = Instance.new("Part")
+		p.Name = name
+		p.Size = size
+		p.Position = pos
+		p.Anchored = true
+		p.CanCollide = true
+		p.Transparency = 1
+		p.Parent = wallFolder
+		return p
+	end
+
+	local function buildCliffRowX(prefix, x0, x1, zEdge, inwardSign, st)
+		local cursor = x0
+		local segIdx = 0
+		while cursor < x1 do
+			segIdx = segIdx + 1
+			local w = math.min(rng:NextNumber(14, 26), x1 - cursor)
+			if x1 - (cursor + w) < 8 then
+				w = x1 - cursor
+			end
+			local cx = cursor + w * 0.5
+			local h = rng:NextNumber(30, 50)
+			local d = rng:NextNumber(10, 18)
+			local mat = (rng:NextNumber() > 0.32) and st.primary or st.secondary
+			local baseCol = (rng:NextNumber() > 0.35) and st.color or st.accent
+
+			local rock = Instance.new("Part")
+			rock.Name = prefix .. "_Cliff_" .. segIdx
+			rock.Size = Vector3.new(w * rng:NextNumber(1.06, 1.24), h, d)
+			rock.Anchored = true
+			rock.CanCollide = true
+			rock.Material = mat
+			rock.Color = tintColor(baseCol, rng:NextNumber(-0.08, 0.08))
+			rock.TopSurface = Enum.SurfaceType.Smooth
+			rock.BottomSurface = Enum.SurfaceType.Smooth
+			local zPos = zEdge + (-inwardSign) * (d * 0.38 + rng:NextNumber(-1.5, 2.0))
+			rock.CFrame = CFrame.new(cx, groundTopY + h * 0.44, zPos)
+				* CFrame.Angles(rng:NextNumber(-0.06, 0.06), rng:NextNumber(-0.14, 0.14), rng:NextNumber(-0.05, 0.05))
+			rock.Parent = wallFolder
+
+			-- 手前の低い岩段（段差をつけて崖らしさを強調）
+			if rng:NextNumber() > 0.25 then
+				local lh = rng:NextNumber(9, 20)
+				local lw = rng:NextNumber(8, 16)
+				local ld = rng:NextNumber(6, 11)
+				local ledge = Instance.new("Part")
+				ledge.Name = prefix .. "_Ledge_" .. segIdx
+				ledge.Size = Vector3.new(lw, lh, ld)
+				ledge.Anchored = true
+				ledge.CanCollide = true
+				ledge.Material = (rng:NextNumber() > 0.5) and st.secondary or st.primary
+				ledge.Color = tintColor(st.color, rng:NextNumber(-0.09, 0.07))
+				ledge.CFrame = CFrame.new(cx + rng:NextNumber(-4, 4), groundTopY + lh * 0.42, zEdge + inwardSign * rng:NextNumber(0.5, 3.0))
+					* CFrame.Angles(rng:NextNumber(-0.08, 0.08), rng:NextNumber(-0.22, 0.22), rng:NextNumber(-0.06, 0.06))
+				ledge.Parent = wallFolder
+			end
+
+			cursor = cursor + w
+		end
+	end
+
+	local function buildCliffRowZ(prefix, z0, z1, xEdge, inwardSign, st)
+		local cursor = z0
+		local segIdx = 0
+		while cursor < z1 do
+			segIdx = segIdx + 1
+			local w = math.min(rng:NextNumber(14, 24), z1 - cursor)
+			if z1 - (cursor + w) < 8 then
+				w = z1 - cursor
+			end
+			local cz = cursor + w * 0.5
+			local h = rng:NextNumber(32, 52)
+			local d = rng:NextNumber(10, 18)
+			local mat = (rng:NextNumber() > 0.35) and st.primary or st.secondary
+			local baseCol = (rng:NextNumber() > 0.35) and st.color or st.accent
+
+			local rock = Instance.new("Part")
+			rock.Name = prefix .. "_Cliff_" .. segIdx
+			rock.Size = Vector3.new(d, h, w * rng:NextNumber(1.06, 1.24))
+			rock.Anchored = true
+			rock.CanCollide = true
+			rock.Material = mat
+			rock.Color = tintColor(baseCol, rng:NextNumber(-0.08, 0.08))
+			local xPos = xEdge + (-inwardSign) * (d * 0.38 + rng:NextNumber(-1.5, 2.0))
+			rock.CFrame = CFrame.new(xPos, groundTopY + h * 0.44, cz)
+				* CFrame.Angles(rng:NextNumber(-0.05, 0.05), rng:NextNumber(-0.14, 0.14), rng:NextNumber(-0.06, 0.06))
+			rock.Parent = wallFolder
+			cursor = cursor + w
+		end
+	end
+
+	local zoneWallStyles = {
+		{ idx = 1, x0 = -80,  x1 = 242,  name = "Wall_Grassland" },
+		{ idx = 2, x0 = 242,  x1 = 467,  name = "Wall_Forest" },
+		{ idx = 3, x0 = 467,  x1 = 692,  name = "Wall_Beach" },
+		{ idx = 4, x0 = 692,  x1 = 917,  name = "Wall_Desert" },
+		{ idx = 5, x0 = 917,  x1 = 1142, name = "Wall_Cave" },
+		{ idx = 6, x0 = 1142, x1 = 1367, name = "Wall_Snow" },
+		{ idx = 7, x0 = 1367, x1 = 1592, name = "Wall_Volcano" },
+		{ idx = 8, x0 = 1592, x1 = 1855, name = "Wall_Mystic" },
+	}
+	for _, entry in ipairs(zoneWallStyles) do
+		local st = zoneGroundMaterials[entry.idx]
+		-- 草原は岩・崖寄りの質感を混ぜる
+		if entry.idx == 1 then
+			st = { primary = Enum.Material.Rock, secondary = Enum.Material.Grass, color = st.color, accent = Color3.fromRGB(108, 108, 98) }
+		elseif entry.idx == 2 then
+			st = { primary = Enum.Material.Rock, secondary = Enum.Material.LeafyGrass, color = st.color, accent = Color3.fromRGB(88, 92, 82) }
+		end
+		local segX0 = entry.x0
+		local segX1 = (entry.x0 < 10) and 10 or entry.x1
+		local w = segX1 - segX0
+		local cx = (segX0 + segX1) * 0.5
+		-- 抜け防止の見えない当たり判定壁（Z=-110..+110）
+		makeBarrier(entry.name .. "_Barrier_N", Vector3.new(w, WALL_H, WALL_T), Vector3.new(cx, groundTopY + WALL_H * 0.5, -110 - WALL_T * 0.5))
+		makeBarrier(entry.name .. "_Barrier_S", Vector3.new(w, WALL_H, WALL_T), Vector3.new(cx, groundTopY + WALL_H * 0.5,  110 + WALL_T * 0.5))
+		-- 見た目の岩積み・崖（連絡口 X=70..110 を開けるため草原のみ分割）
+		if entry.idx == 1 then
+			buildCliffRowX(entry.name .. "_NL", segX0, 68, -110,  1, st)
+			buildCliffRowX(entry.name .. "_NR", 112, 242, -110, 1, st)
+			buildCliffRowX(entry.name .. "_SL", segX0, 68,  110, -1, st)
+			buildCliffRowX(entry.name .. "_SR", 112, 242,  110, -1, st)
+		else
+			buildCliffRowX(entry.name .. "_N", segX0, segX1, -110,  1, st)
+			buildCliffRowX(entry.name .. "_S", segX0, segX1,  110, -1, st)
+		end
+	end
+	makeBarrier("Wall_West_Barrier", Vector3.new(WALL_T, WALL_H + 4, 220 + WALL_T * 2), Vector3.new(-80 - WALL_T * 0.5, groundTopY + (WALL_H + 4) * 0.5, 0))
+	makeBarrier("Wall_East_Barrier", Vector3.new(WALL_T, WALL_H + 4, 220 + WALL_T * 2), Vector3.new(1855 + WALL_T * 0.5, groundTopY + (WALL_H + 4) * 0.5, 0))
+	buildCliffRowZ("Wall_West", -114, 114, -80,  1, { primary = Enum.Material.Rock, secondary = Enum.Material.Grass, color = Color3.fromRGB(92, 130, 74), accent = Color3.fromRGB(108, 108, 98) })
+	buildCliffRowZ("Wall_East", -114, 114, 1855, -1, zoneGroundMaterials[8])
+
+	-- 3d. カタカナ・アルファベットエリアの地面質感・岩積み外周壁・境界ぼかし・アセット配置
+	local alphaStyle = { primary = Enum.Material.Rock, secondary = Enum.Material.Grass, color = Color3.fromRGB(86, 126, 72), accent = Color3.fromRGB(106, 108, 98) }
+	local alphaDeepStyle = { primary = Enum.Material.Slate, secondary = Enum.Material.Basalt, color = Color3.fromRGB(84, 78, 122), accent = Color3.fromRGB(112, 102, 168) }
+	local kataStyle = { primary = Enum.Material.Rock, secondary = Enum.Material.LeafyGrass, color = Color3.fromRGB(74, 112, 66), accent = Color3.fromRGB(98, 96, 88) }
+
+	-- 地面 Material の統一
+	local ag = world:FindFirstChild("AlphabetGround")
+	if ag and ag:IsA("BasePart") then ag.MaterialVariant = ""; ag.Material = Enum.Material.Grass; ag.Color = Color3.fromRGB(96, 138, 76) end
+	local adg = world:FindFirstChild("AlphabetDeepGround")
+	if adg and adg:IsA("BasePart") then adg.MaterialVariant = ""; adg.Material = Enum.Material.Slate; adg.Color = Color3.fromRGB(92, 86, 132) end
+	local ap = world:FindFirstChild("AlphabetPath")
+	if ap and ap:IsA("BasePart") then ap.MaterialVariant = ""; ap.Material = Enum.Material.Cobblestone; ap.Color = Color3.fromRGB(172, 160, 136) end
+	local kg = world:FindFirstChild("KatakanaGround")
+	if kg and kg:IsA("BasePart") then kg.MaterialVariant = ""; kg.Material = Enum.Material.LeafyGrass; kg.Color = Color3.fromRGB(78, 122, 68) end
+	local kp = world:FindFirstChild("KatakanaPath")
+	if kp and kp:IsA("BasePart") then kp.MaterialVariant = ""; kp.Material = Enum.Material.Cobblestone; kp.Color = Color3.fromRGB(172, 160, 136) end
+
+	-- Alphabet 外周壁（X=-20..200, Z=-455..-125。入口 X=70..110 は開口）
+	makeBarrier("Alpha_Barrier_W", Vector3.new(WALL_T, WALL_H, 330 + WALL_T * 2), Vector3.new(-20 - WALL_T * 0.5, groundTopY + WALL_H * 0.5, -290))
+	makeBarrier("Alpha_Barrier_E", Vector3.new(WALL_T, WALL_H, 330 + WALL_T * 2), Vector3.new(200 + WALL_T * 0.5, groundTopY + WALL_H * 0.5, -290))
+	makeBarrier("Alpha_Barrier_S", Vector3.new(220 + WALL_T * 2, WALL_H, WALL_T), Vector3.new(90, groundTopY + WALL_H * 0.5, -455 - WALL_T * 0.5))
+	makeBarrier("Alpha_Barrier_NL", Vector3.new(88, WALL_H, WALL_T), Vector3.new(24, groundTopY + WALL_H * 0.5, -125 + WALL_T * 0.5))
+	makeBarrier("Alpha_Barrier_NR", Vector3.new(88, WALL_H, WALL_T), Vector3.new(156, groundTopY + WALL_H * 0.5, -125 + WALL_T * 0.5))
+	buildCliffRowZ("Alpha_W", -275, -125, -20,  1, alphaStyle)
+	buildCliffRowZ("Alpha_W_Deep", -455, -275, -20,  1, alphaDeepStyle)
+	buildCliffRowZ("Alpha_E", -275, -125, 200, -1, alphaStyle)
+	buildCliffRowZ("Alpha_E_Deep", -455, -275, 200, -1, alphaDeepStyle)
+	buildCliffRowX("Alpha_S", -20, 200, -455,  1, alphaDeepStyle)
+	buildCliffRowX("Alpha_NL", -20, 68, -125, -1, alphaStyle)
+	buildCliffRowX("Alpha_NR", 112, 200, -125, -1, alphaStyle)
+
+	-- Katakana 外周壁（X=-20..200, Z=125..275。入口 X=70..110 は開口）
+	makeBarrier("Kata_Barrier_W", Vector3.new(WALL_T, WALL_H, 150 + WALL_T * 2), Vector3.new(-20 - WALL_T * 0.5, groundTopY + WALL_H * 0.5, 200))
+	makeBarrier("Kata_Barrier_E", Vector3.new(WALL_T, WALL_H, 150 + WALL_T * 2), Vector3.new(200 + WALL_T * 0.5, groundTopY + WALL_H * 0.5, 200))
+	makeBarrier("Kata_Barrier_N", Vector3.new(220 + WALL_T * 2, WALL_H, WALL_T), Vector3.new(90, groundTopY + WALL_H * 0.5, 275 + WALL_T * 0.5))
+	makeBarrier("Kata_Barrier_SL", Vector3.new(88, WALL_H, WALL_T), Vector3.new(24, groundTopY + WALL_H * 0.5, 125 - WALL_T * 0.5))
+	makeBarrier("Kata_Barrier_SR", Vector3.new(88, WALL_H, WALL_T), Vector3.new(156, groundTopY + WALL_H * 0.5, 125 - WALL_T * 0.5))
+	buildCliffRowZ("Kata_W", 125, 275, -20,  1, kataStyle)
+	buildCliffRowZ("Kata_E", 125, 275, 200, -1, kataStyle)
+	buildCliffRowX("Kata_N", -20, 200, 275, -1, kataStyle)
+	buildCliffRowX("Kata_SL", -20, 68, 125,  1, kataStyle)
+	buildCliffRowX("Kata_SR", 112, 200, 125,  1, kataStyle)
+
+	-- 連絡口（メイン⇔ABC / メイン⇔カタカナ）の継ぎ目ぼかし（通路 X=72..108 は開ける）
+	for _, jz in ipairs({ -114, -121, 114, 121 }) do
+		for _, jx in ipairs({ 64, 67, 113, 116 }) do
+			local m = Instance.new("Part")
+			m.Name = "JunctionMound"
+			m.Shape = Enum.PartType.Ball
+			local mw = rng:NextNumber(6, 10)
+			local mh = rng:NextNumber(1.6, 3.0)
+			m.Size = Vector3.new(mw, mh, rng:NextNumber(5, 9))
+			m.Material = (jz < 0) and Enum.Material.Grass or Enum.Material.LeafyGrass
+			m.Color = tintColor((jz < 0) and alphaStyle.color or kataStyle.color, rng:NextNumber(-0.07, 0.07))
+			m.Anchored = true
+			m.CanCollide = false
+			m.CanTouch = false
+			m.CanQuery = false
+			m.CFrame = CFrame.new(jx + rng:NextNumber(-2, 2), mh * 0.16, jz + rng:NextNumber(-2, 2))
+				* CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+			m.Parent = seamFolder
+		end
+	end
+
+	-- ABC・カタカナエリアにメインエリアのアセット（木・丘）を違和感なく少し配置
+	local sidePlaced = 0
+	local sideAreas = {
+		{ x0 = -6, x1 = 186, z0 = -260, z1 = -140, zIdx = 1, max = 5 },
+		{ x0 = -6, x1 = 186, z0 = -438, z1 = -290, zIdx = 8, max = 4 },
+		{ x0 = -6, x1 = 186, z0 = 140,  z1 = 260,  zIdx = 2, max = 5 },
+	}
+	for _, sa in ipairs(sideAreas) do
+		local got = 0
+		for _attempt = 1, 70 do
+			if got >= sa.max or #templateOrder == 0 then break end
+			local sx = rng:NextNumber(sa.x0, sa.x1)
+			local sz = rng:NextNumber(sa.z0, sa.z1)
+			-- 連絡通路・中央ライン・巣を回避
+			local clearSide = (math.abs(sx - 90) > 26)
+			if clearSide then
+				for _, nest in ipairs(nests or {}) do
+					local pos = nest.def and nest.def.position
+					if pos then
+						local dx, dz = sx - pos.X, sz - pos.Z
+						if dx * dx + dz * dz < 18 ^ 2 then clearSide = false; break end
+					end
+				end
+			end
+			if clearSide then
+				local tpl = pickReplacementTemplate(sa.zIdx) or templateOrder[rng:NextInteger(1, #templateOrder)]
+				if tpl and not isVolcanoAsset(tpl.Name) and not isWaterfallAsset(tpl.Name) and not isBuildingAsset(tpl.Name) then
+					local origPivotRot = tpl:IsA("Model") and tpl:GetPivot().Rotation or tpl.CFrame.Rotation
+					local obj = tpl:Clone()
+					if obj:IsA("Model") then
+						local scale = isHillAsset(tpl.Name) and rng:NextNumber(0.45, 0.55) or rng:NextNumber(0.86, 1.08)
+						pcall(function() obj:ScaleTo(obj:GetScale() * scale) end)
+						local yaw = math.rad(rng:NextNumber(0, 360))
+						obj:PivotTo(CFrame.new(sx, 0, sz) * CFrame.Angles(0, yaw, 0) * origPivotRot)
+						local lowestY = computeLowestVisibleY(obj)
+						obj:PivotTo(obj:GetPivot() + Vector3.new(0, (groundTopY - 0.22) - lowestY, 0))
+						for _, desc in ipairs(obj:GetDescendants()) do
+							if desc:IsA("BasePart") then desc.Anchored = true; desc.CanCollide = false end
+						end
+					else
+						obj.Anchored = true
+						obj.CanCollide = false
+						local yaw = math.rad(rng:NextNumber(0, 360))
+						obj.CFrame = CFrame.new(sx, groundTopY, sz) * CFrame.Angles(0, yaw, 0) * origPivotRot
+						local lowestY = computeLowestVisibleY(obj)
+						obj.CFrame = obj.CFrame + Vector3.new(0, (groundTopY - 0.22) - lowestY, 0)
+					end
+					if isHillAsset(tpl.Name) then
+						tintHillToZone(obj, sa.zIdx)
+					else
+						tuneFoliageColor(obj, sa.zIdx)
+					end
+					obj.Parent = decoFolder
+					got = got + 1
+					sidePlaced = sidePlaced + 1
+				end
+			end
+		end
+	end
+
+	-- 3e. 基地周り（安全地帯 X < 10）のブラッシュアップ（石垣土台・四隅の石柱・石畳アプローチ・ランタン）
+	local baseDecorFolder = world:FindFirstChild("BaseFoundations")
+	if baseDecorFolder then
+		baseDecorFolder:Destroy()
+	end
+	baseDecorFolder = Instance.new("Folder")
+	baseDecorFolder.Name = "BaseFoundations"
+	baseDecorFolder.Parent = world
+
+	local baseFoundCount = 0
+	for _, base in ipairs(bases or {}) do
+		local fl = base.floor
+		if fl and fl:IsA("BasePart") then
+			local fSize = fl.Size
+			local fPos = fl.Position
+			local topY = fPos.Y - fSize.Y * 0.5
+			local baseBotY = groundTopY - 1.2
+			local h = math.max(1.8, topY - baseBotY + 0.35)
+
+			-- 下段の石垣土台（フィールドの地面にしっかり馴染む幅広のベース）
+			local plinth = Instance.new("Part")
+			plinth.Name = "BaseStonePlinth"
+			plinth.Size = Vector3.new(fSize.X + 3.2, h * 0.65, fSize.Z + 3.2)
+			plinth.Position = Vector3.new(fPos.X, baseBotY + h * 0.32, fPos.Z)
+			plinth.Material = Enum.Material.Slate
+			plinth.Color = Color3.fromRGB(98, 94, 88)
+			plinth.Anchored = true
+			plinth.CanCollide = false
+			plinth.CanTouch = false
+			plinth.CanQuery = false
+			plinth.Parent = baseDecorFolder
+
+			-- 上段の石積み基礎
+			local found = Instance.new("Part")
+			found.Name = "BaseStoneFoundation"
+			found.Size = Vector3.new(fSize.X + 1.8, h, fSize.Z + 1.8)
+			found.Position = Vector3.new(fPos.X, baseBotY + h * 0.5, fPos.Z)
+			found.Material = Enum.Material.Cobblestone
+			found.Color = Color3.fromRGB(124, 118, 110)
+			found.Anchored = true
+			found.CanCollide = false
+			found.CanTouch = false
+			found.CanQuery = false
+			found.Parent = baseDecorFolder
+
+			-- 基地の外周の縁石フレーム（北・南・西。東側入口は開ける）
+			local edgeColor = Color3.fromRGB(112, 106, 98)
+			for _, sideZ in ipairs({ -1, 1 }) do
+				local curb = Instance.new("Part")
+				curb.Name = "BaseBorderCurb"
+				curb.Size = Vector3.new(fSize.X + 2.2, 0.75, 0.9)
+				curb.Position = Vector3.new(fPos.X, 0.42, fPos.Z + sideZ * (fSize.Z * 0.5 + 0.55))
+				curb.Material = Enum.Material.Slate
+				curb.Color = edgeColor
+				curb.Anchored = true
+				curb.CanCollide = false
+				curb.CanTouch = false
+				curb.CanQuery = false
+				curb.Parent = baseDecorFolder
+			end
+
+			-- 四隅の石柱（各エリアの門・石橋と統一された西洋風トーン）
+			for _, sx in ipairs({ -1, 1 }) do
+				for _, sz in ipairs({ -1, 1 }) do
+					local px = fPos.X + sx * (fSize.X * 0.5 + 0.8)
+					local pz = fPos.Z + sz * (fSize.Z * 0.5 + 0.8)
+					local pBase = Instance.new("Part")
+					pBase.Name = "BaseCornerBase"
+					pBase.Size = Vector3.new(2.2, 0.8, 2.2)
+					pBase.Position = Vector3.new(px, 0.35, pz)
+					pBase.Material = Enum.Material.Slate
+					pBase.Color = Color3.fromRGB(98, 94, 88)
+					pBase.Anchored = true
+					pBase.CanCollide = false
+					pBase.CanTouch = false
+					pBase.CanQuery = false
+					pBase.Parent = baseDecorFolder
+
+					local pillar = Instance.new("Part")
+					pillar.Name = "BaseCornerPillar"
+					pillar.Size = Vector3.new(1.5, 3.0, 1.5)
+					pillar.Position = Vector3.new(px, 2.1, pz)
+					pillar.Material = Enum.Material.Cobblestone
+					pillar.Color = Color3.fromRGB(124, 118, 110)
+					pillar.Anchored = true
+					pillar.CanCollide = false
+					pillar.CanTouch = false
+					pillar.CanQuery = false
+					pillar.Parent = baseDecorFolder
+
+					local cap = Instance.new("Part")
+					cap.Name = "BaseCornerCap"
+					cap.Size = Vector3.new(2.1, 0.45, 2.1)
+					cap.Position = Vector3.new(px, 3.75, pz)
+					cap.Material = Enum.Material.Slate
+					cap.Color = Color3.fromRGB(142, 136, 126)
+					cap.Anchored = true
+					cap.CanCollide = false
+					cap.CanTouch = false
+					cap.CanQuery = false
+					cap.Parent = baseDecorFolder
+
+					-- 東側入口の両脇には暖かいランタンを配置（夜の帰還目印にもなる）
+					if sx == 1 then
+						local lamp = Instance.new("Part")
+						lamp.Name = "BaseEntryLantern"
+						lamp.Size = Vector3.new(1.05, 0.78, 1.05)
+						lamp.Position = Vector3.new(px, 4.35, pz)
+						lamp.Material = Enum.Material.Neon
+						lamp.Color = Color3.fromRGB(255, 224, 152)
+						lamp.Anchored = true
+						lamp.CanCollide = false
+						lamp.CanTouch = false
+						lamp.CanQuery = false
+						lamp.Parent = baseDecorFolder
+						local light = Instance.new("PointLight")
+						light.Color = Color3.fromRGB(255, 206, 128)
+						light.Range = 22
+						light.Brightness = 1.15
+						light.Parent = lamp
+						local topCap = Instance.new("Part")
+						topCap.Name = "BaseEntryLanternCap"
+						topCap.Size = Vector3.new(1.45, 0.28, 1.45)
+						topCap.Position = Vector3.new(px, 4.88, pz)
+						topCap.Material = Enum.Material.Slate
+						topCap.Color = Color3.fromRGB(78, 74, 70)
+						topCap.Anchored = true
+						topCap.CanCollide = false
+						topCap.CanTouch = false
+						topCap.CanQuery = false
+						topCap.Parent = baseDecorFolder
+					end
+				end
+			end
+
+			-- 東側入口の石畳アプローチ（フィールド側への動線）
+			local apron = Instance.new("Part")
+			apron.Name = "BaseEntryApron"
+			apron.Size = Vector3.new(6.5, 0.3, math.min(12, fSize.Z * 0.65))
+			apron.Position = Vector3.new(fPos.X + fSize.X * 0.5 + 3.4, 0.08, fPos.Z)
+			apron.Material = Enum.Material.Cobblestone
+			apron.Color = Color3.fromRGB(154, 146, 132)
+			apron.Anchored = true
+			apron.CanCollide = false
+			apron.CanTouch = false
+			apron.CanQuery = false
+			apron.Parent = baseDecorFolder
+
+			-- 基地の外周の角に小さな石を添えて地面に馴染ませる（東側入口は開ける）
+			local westX = fPos.X - fSize.X * 0.5 - 1.8
+			for _, sideZ in ipairs({ -1, 1 }) do
+				local cz = fPos.Z + sideZ * (fSize.Z * 0.5 + 1.5)
+				local stone = Instance.new("Part")
+				stone.Name = "BaseEdgeStone"
+				stone.Shape = Enum.PartType.Ball
+				local sw = rng:NextNumber(2.8, 4.4)
+				local sh = rng:NextNumber(1.4, 2.3)
+				stone.Size = Vector3.new(sw, sh, rng:NextNumber(2.8, 4.2))
+				stone.Material = Enum.Material.Rock
+				stone.Color = tintColor(Color3.fromRGB(118, 112, 104), rng:NextNumber(-0.07, 0.07))
+				stone.Anchored = true
+				stone.CanCollide = false
+				stone.CanTouch = false
+				stone.CanQuery = false
+				stone.CFrame = CFrame.new(westX, sh * 0.25, cz)
+					* CFrame.Angles(0, rng:NextNumber(0, math.pi * 2), 0)
+				stone.Parent = baseDecorFolder
+			end
+			baseFoundCount = baseFoundCount + 1
+		end
+	end
+
+	print("[文字を盗め v14_asset] 安全チェック完了(削除Script=" .. removedScripts
+		.. ", 削除Camera/Lighting=" .. removedExtras
+		.. ") / 既存木削除=" .. removedOldTrees
+		.. " / 跡地補完=" .. replacedOldTrees
+		.. " / 地面Y=" .. string.format("%.2f", groundTopY)
+		.. " / 地面Material更新=" .. updatedGrounds
+		.. " / 境界ぼかし配置=" .. seamCount
+		.. " / サイド配置=" .. sidePlaced
+		.. " / 基地土台=" .. baseFoundCount
+		.. " / 自動配置数=" .. totalPlaced
+		.. " / 岩積み外周壁作成完了")
 end)

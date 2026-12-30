@@ -313,7 +313,7 @@ local function makeDragScrollable(child, frame)
 			local dy = input.Position.Y - lastY
 			lastY = input.Position.Y
 			moved = moved + math.abs(dy)
-			if moved > 8 then
+			if moved > 14 then
 				child:SetAttribute("DraggedAt", os.clock())
 				local maxY = math.max(0,
 					frame.AbsoluteCanvasSize.Y - frame.AbsoluteWindowSize.Y)
@@ -426,6 +426,9 @@ local slotDecomposeInfo = {} -- [スロット番号] = 分解情報（合成し�
 local slotGilded = {} -- [スロット番号] = 金文字かどうか
 local slotPairEn = {} -- [スロット番号] = 対の英語（対変換できる日本語だけ）
 local gildTabletMode = false -- 次に押した石板を金色にする
+local selectedTablet = nil -- 選んだ石板データ
+local tabletButtons = {} -- [石板ID] = ボタン
+local tabletBaseColors = {} -- [石板ID] = 元の背景色
 local pendingBreakTablet = nil -- 石板を壊す確認待ちのID
 local pendingBreakSlot = nil -- 分解の確認待ちのスロット番号
 local pendingAction = nil -- 売る・捨てるの確認待ち { index, mode }
@@ -433,7 +436,9 @@ local pendingPairConvert = nil -- 対変換の確認待ちのスロット番号
 local pairButton = nil -- 後で作る（refreshSelectionから見た目を変える）
 
 local function refreshSelection()
-	if #selected == 0 then
+	if selectedTablet then
+		selectedLabel.Text = "🪨「" .. selectedTablet.text .. "」（石板）"
+	elseif #selected == 0 then
 		selectedLabel.Text = "選んだ文字：なし"
 	else
 		local names = {}
@@ -485,6 +490,14 @@ local function refreshSelection()
 			button.Text = button:GetAttribute("BaseText") or "?"
 		end
 	end
+	for tabletId, button in pairs(tabletButtons) do
+		if selectedTablet and selectedTablet.id == tabletId then
+			button.BackgroundColor3 = Color3.fromRGB(255, 160, 60)
+		else
+			button.BackgroundColor3 = tabletBaseColors[tabletId]
+				or Color3.fromRGB(130, 130, 140)
+		end
+	end
 end
 
 function renderBench(state, keepSelection)
@@ -500,12 +513,16 @@ function renderBench(state, keepSelection)
 		end
 	end
 	slotButtons = {}
+	tabletButtons = {}
+	tabletBaseColors = {}
 	if not keepSelection then
 		slotChars = {}
 		slotSellPrices = {}
 		slotIsWord = {}
 		slotDecomposeInfo = {}
 		pendingBreakSlot = nil
+		selectedTablet = nil
+		pendingBreakTablet = nil
 		slotGilded = {}
 		slotPairEn = {}
 		pendingPairConvert = nil
@@ -608,6 +625,8 @@ function renderBench(state, keepSelection)
 				end
 				pendingAction = nil
 				pendingPairConvert = nil
+				selectedTablet = nil
+				pendingBreakTablet = nil
 				if #selected >= 64 then
 					resultLabel.Text = "並べられるのは64文字までだよ"
 					return
@@ -617,14 +636,15 @@ function renderBench(state, keepSelection)
 			end)
 		end
 	else
-		-- 石板も一覧に出す。2回押すと壊れて文字が戻ってくる
+		-- 石板も一覧で選んで「分解」「金文字」ボタンで操作できるようにする
 		local tablet = entry.tablet
-		local button = Instance.new("TextButton")
-		button.LayoutOrder = entryIndex
-		button.BackgroundColor3 = tablet.gilded
+		local baseColor = tablet.gilded
 			and Color3.fromRGB(255, 205, 70)
 			or (tablet.gold and Color3.fromRGB(220, 170, 50)
 				or Color3.fromRGB(130, 130, 140))
+		local button = Instance.new("TextButton")
+		button.LayoutOrder = entryIndex
+		button.BackgroundColor3 = baseColor
 		button.TextColor3 = Color3.fromRGB(255, 255, 255)
 		button.Font = Enum.Font.SourceSansBold
 		button.TextSize = 16
@@ -634,6 +654,8 @@ function renderBench(state, keepSelection)
 		button.Parent = slotFrame
 		addCorner(button, 12)
 		makeDragScrollable(button, slotFrame)
+		tabletButtons[tablet.id] = button
+		tabletBaseColors[tablet.id] = baseColor
 		button.MouseButton1Click:Connect(function()
 			if wasDragged(button) then
 				return
@@ -653,35 +675,21 @@ function renderBench(state, keepSelection)
 				resultLabel.Text = message
 				return
 			end
-			if pendingBreakTablet ~= tablet.id then
-				local info = tablet.decompose
-				if info and not info.wrenchOwned then
-					-- スパナを持っていないと分解できない
-					resultLabel.Text = "🔧 石板「" .. tablet.text
-						.. "」の分解には「" .. info.wrenchName
-						.. "」が必要だよ。お店で💰"
-						.. formatMoney(info.wrenchPrice)
-						.. "円で買えるよ（2回使える）"
-					return
-				end
-				pendingBreakTablet = tablet.id
-				resultLabel.Text = (info and "🧩 石板「"
-						or "🔨 石板「") .. tablet.text
-					.. "」を" .. (info
-						and ("🔧" .. info.wrenchName .. "（残り"
-							.. (info.wrenchUses or 0) .. "回）で分解する？")
-						or "壊す？")
-					.. "もう一度押してね（文字は戻るよ）"
-				return
+			if selectedTablet and selectedTablet.id == tablet.id then
+				selectedTablet = nil
+				pendingBreakTablet = nil
+				resultLabel.Text = ""
+			else
+				selected = {}
+				pendingAction = nil
+				pendingBreakSlot = nil
+				pendingPairConvert = nil
+				pendingBreakTablet = nil
+				selectedTablet = tablet
+				resultLabel.Text = "🪨「" .. tablet.text
+					.. "」を選んだよ。「分解」を押して戻せるよ"
 			end
-			pendingBreakTablet = nil
-			local ok, result = pcall(function()
-				return breakWordRemote:InvokeServer("tablet", tablet.id)
-			end)
-			local message = ok and result and result.message
-				or "通信に失敗しちゃった。もう一度ためしてね"
-			refreshBench()
-			resultLabel.Text = message
+			refreshSelection()
 		end)
 	end
 	end
@@ -833,6 +841,13 @@ local undoButton = makeButton(benchPanel, UDim2.new(0.11, 0, 0, 40),
 	UDim2.new(0.16, 0, 1, -42), "↩ 戻す",
 	Color3.fromRGB(160, 160, 170))
 undoButton.MouseButton1Click:Connect(function()
+	if selectedTablet then
+		selectedTablet = nil
+		pendingBreakTablet = nil
+		resultLabel.Text = ""
+		refreshSelection()
+		return
+	end
 	table.remove(selected) -- 最後に選んだ1個を戻す
 	pendingAction = nil
 	refreshSelection()
@@ -842,8 +857,38 @@ local breakButton = makeButton(benchPanel, UDim2.new(0.11, 0, 0, 40),
 	UDim2.new(0.28, 0, 1, -42), "🧩 分解",
 	Color3.fromRGB(150, 120, 90))
 breakButton.MouseButton1Click:Connect(function()
+	if selectedTablet then
+		local tablet = selectedTablet
+		local info = tablet.decompose
+		if info and not info.wrenchOwned then
+			resultLabel.Text = "🔧 石板「" .. tablet.text
+				.. "」の分解には「" .. info.wrenchName
+				.. "」が必要だよ。お店で💰"
+				.. formatMoney(info.wrenchPrice)
+				.. "円で買えるよ（2回使える）"
+			return
+		end
+		if info and pendingBreakTablet ~= tablet.id then
+			pendingBreakTablet = tablet.id
+			resultLabel.Text = "🧩 石板「" .. tablet.text
+				.. "」を🔧" .. info.wrenchName .. "（残り"
+				.. (info.wrenchUses or 0) .. "回）"
+				.. "で分解する？もう一度「分解」を押してね（材料が戻るよ）"
+			return
+		end
+		pendingBreakTablet = nil
+		selectedTablet = nil
+		local ok, result = pcall(function()
+			return breakWordRemote:InvokeServer("tablet", tablet.id)
+		end)
+		local message = ok and result and result.message
+			or "通信に失敗しちゃった。もう一度ためしてね"
+		refreshBench()
+		resultLabel.Text = message
+		return
+	end
 	if #selected ~= 1 or not slotIsWord[selected[1]] then
-		resultLabel.Text = "分解できる言葉を1個選んでね（石板は一覧で2回押し）"
+		resultLabel.Text = "分解できる言葉・石板を1個選んでね"
 		return
 	end
 	local index = selected[1]
@@ -876,13 +921,27 @@ breakButton.MouseButton1Click:Connect(function()
 	resultLabel.Text = message
 end)
 
--- 金文字化: 文字を1個選んで押す。選んでいなければ石板モードになる
+-- 金文字化: 文字または石板を1個選んで押す。選んでいなければ石板モードになる
 local gildButton = makeButton(benchPanel, UDim2.new(0.13, 0, 0, 40),
 	UDim2.new(0.40, 0, 1, -42), "✨ 金文字",
 	Color3.fromRGB(220, 170, 50))
 gildButton.TextSize = 19
 gildButton.MouseButton1Click:Connect(function()
-	if #selected == 1 then
+	if selectedTablet then
+		gildTabletMode = false
+		local tablet = selectedTablet
+		selectedTablet = nil
+		local ok, result = pcall(function()
+			return gildCharRemote:InvokeServer("tablet", tablet.id)
+		end)
+		local message = ok and result and result.message
+			or "通信に失敗しちゃった。もう一度ためしてね"
+		if ok and result and result.itemCounts and refreshItemBar then
+			refreshItemBar(result.itemCounts)
+		end
+		refreshBench()
+		resultLabel.Text = message
+	elseif #selected == 1 then
 		gildTabletMode = false
 		local ok, result = pcall(function()
 			return gildCharRemote:InvokeServer("slot", selected[1])
@@ -912,7 +971,7 @@ openBenchRemote.OnClientEvent:Connect(openBench)
 task.spawn(function()
 	while true do
 		task.wait(2)
-		if benchPanel.Visible and #selected == 0 and not pendingBreakTablet then
+		if benchPanel.Visible and #selected == 0 and not selectedTablet and not pendingBreakTablet then
 			refreshBench()
 		end
 	end
@@ -1849,6 +1908,150 @@ task.spawn(function()
 	end
 end)
 
+-- ===== v13: 鳥居の推奨スピード表示 & エリア進入タイトル演出 =====
+do
+	local TweenService = game:GetService("TweenService")
+	local Lighting = game:GetService("Lighting")
+	local CLIENT_ZONES = {
+		{ name = "ひらがな", baseSpeed = 20.5 },
+		{ name = "1年生", baseSpeed = 25 },
+		{ name = "2年生", baseSpeed = 28 },
+		{ name = "3年生", baseSpeed = 31 },
+		{ name = "4年生", baseSpeed = 35 },
+		{ name = "5年生", baseSpeed = 39 },
+		{ name = "6年生", baseSpeed = 44.5 },
+		{ name = "最果て", baseSpeed = 54 },
+		{ name = "アルファベット", baseSpeed = 32 },
+		{ name = "アルファベット奥", baseSpeed = 39 },
+		{ name = "カタカナ", baseSpeed = 34 },
+	}
+	local GATE_XS = { 242, 467, 692, 917, 1142, 1367, 1592 }
+	local function isNightNow()
+		return Lighting:GetAttribute("IsNight") == true
+	end
+	local function recommendedSpeed(baseSpeed)
+		if isNightNow() then
+			return math.ceil(baseSpeed * 1.10)
+		end
+		return math.ceil(baseSpeed)
+	end
+	local function speedCompareColor(currentSpeed, recSpeed)
+		if currentSpeed >= recSpeed then
+			return Color3.fromRGB(115, 255, 130) -- 足りている：緑
+		elseif currentSpeed >= recSpeed - 3 then
+			return Color3.fromRGB(255, 190, 75) -- もうちょい：オレンジ
+		end
+		return Color3.fromRGB(255, 95, 95) -- 足りない：赤
+	end
+	local function clientZoneIndexAt(x, z)
+		if z and z > 110 then
+			return 11
+		elseif z and z < -275 then
+			return 10
+		elseif z and z < -110 then
+			return 9
+		end
+		for i, gx in ipairs(GATE_XS) do
+			if x <= gx then
+				return i
+			end
+		end
+		return #GATE_XS + 1
+	end
+
+	-- v13.1: 鳥居の上の推奨スピード看板は撤去し、エリア進入時のふわっとUI表示に一本化
+
+	-- エリア進入時のふわっとタイトル表示
+	local areaBanner = Instance.new("Frame")
+	areaBanner.Name = "AreaTitleBanner"
+	areaBanner.AnchorPoint = Vector2.new(0.5, 0)
+	areaBanner.Position = UDim2.new(0.5, 0, 0.13, 0)
+	areaBanner.Size = UDim2.new(0, 320, 0, 74)
+	areaBanner.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+	areaBanner.BackgroundTransparency = 1
+	areaBanner.BorderSizePixel = 0
+	areaBanner.Visible = false
+	areaBanner.Parent = gui
+	addCorner(areaBanner, 14)
+
+	local areaTitleLabel = Instance.new("TextLabel")
+	areaTitleLabel.Size = UDim2.new(1, -16, 0, 42)
+	areaTitleLabel.Position = UDim2.new(0, 8, 0, 6)
+	areaTitleLabel.BackgroundTransparency = 1
+	areaTitleLabel.Font = Enum.Font.SourceSansBold
+	areaTitleLabel.TextSize = 30
+	areaTitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	areaTitleLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	areaTitleLabel.TextStrokeTransparency = 1
+	areaTitleLabel.TextTransparency = 1
+	areaTitleLabel.Parent = areaBanner
+
+	local areaSubLabel = Instance.new("TextLabel")
+	areaSubLabel.Size = UDim2.new(1, -16, 0, 24)
+	areaSubLabel.Position = UDim2.new(0, 8, 0, 46)
+	areaSubLabel.BackgroundTransparency = 1
+	areaSubLabel.Font = Enum.Font.SourceSansBold
+	areaSubLabel.TextSize = 18
+	areaSubLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	areaSubLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	areaSubLabel.TextStrokeTransparency = 1
+	areaSubLabel.TextTransparency = 1
+	areaSubLabel.Parent = areaBanner
+
+	local bannerToken = 0
+	local function showAreaTitle(zoneIndex)
+		local def = CLIENT_ZONES[zoneIndex]
+		if not def then
+			return
+		end
+		bannerToken = bannerToken + 1
+		local myToken = bannerToken
+		local rec = recommendedSpeed(def.baseSpeed)
+		local cur = speed.Value
+		local night = isNightNow()
+		areaTitleLabel.Text = def.name
+		areaSubLabel.Text = "推奨スピード：" .. rec
+			.. "（現在：" .. cur .. "）" .. (night and " 🌙" or "")
+		areaSubLabel.TextColor3 = speedCompareColor(cur, rec)
+		areaBanner.Visible = true
+		TweenService:Create(areaBanner, TweenInfo.new(0.25), { BackgroundTransparency = 0.45 }):Play()
+		TweenService:Create(areaTitleLabel, TweenInfo.new(0.25), { TextTransparency = 0, TextStrokeTransparency = 0.4 }):Play()
+		TweenService:Create(areaSubLabel, TweenInfo.new(0.25), { TextTransparency = 0, TextStrokeTransparency = 0.5 }):Play()
+		task.delay(1.5, function()
+			if myToken ~= bannerToken then
+				return
+			end
+			local t1 = TweenService:Create(areaBanner, TweenInfo.new(0.45), { BackgroundTransparency = 1 })
+			TweenService:Create(areaTitleLabel, TweenInfo.new(0.45), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			TweenService:Create(areaSubLabel, TweenInfo.new(0.45), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			t1:Play()
+			t1.Completed:Connect(function()
+				if myToken == bannerToken then
+					areaBanner.Visible = false
+				end
+			end)
+		end)
+	end
+
+	task.spawn(function()
+		local lastZone = nil
+		while true do
+			task.wait(0.25)
+			local character = player.Character
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if root then
+				local zIndex = clientZoneIndexAt(root.Position.X, root.Position.Z)
+				if lastZone == nil then
+					lastZone = zIndex
+				elseif zIndex ~= lastZone then
+					lastZone = zIndex
+					showAreaTitle(zIndex)
+				end
+			end
+		end
+	end)
+end
+
 
 -- 画面右上のアイコンボタン（文字なし・小型）
 local function makeIconButton(y, icon, color)
@@ -2556,6 +2759,69 @@ task.spawn(function()
 				for model in pairs(guardState) do
 					if not seen[model] then
 						guardState[model] = nil
+					end
+				end
+			end
+		end
+	end
+end)
+
+-- ===== 幸運アップ中・走ると星が出るエフェクト（全プレイヤー同期） =====
+task.spawn(function()
+	local PlayersService = game:GetService("Players")
+	local function ensureLuckStars(root)
+		local emitter = root:FindFirstChild("LuckRunStars")
+		if emitter and emitter:IsA("ParticleEmitter") then
+			return emitter
+		end
+		emitter = Instance.new("ParticleEmitter")
+		emitter.Name = "LuckRunStars"
+		emitter.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+		emitter.Color = ColorSequence.new({
+			ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 245, 160)),
+			ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255, 212, 70)),
+			ColorSequenceKeypoint.new(1, Color3.fromRGB(255, 168, 45)),
+		})
+		emitter.LightEmission = 0.9
+		emitter.Size = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.75),
+			NumberSequenceKeypoint.new(0.6, 0.5),
+			NumberSequenceKeypoint.new(1, 0),
+		})
+		emitter.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0.05),
+			NumberSequenceKeypoint.new(0.7, 0.25),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+		emitter.Lifetime = NumberRange.new(0.45, 0.8)
+		emitter.Rate = 22
+		emitter.Speed = NumberRange.new(2, 5)
+		emitter.SpreadAngle = Vector2.new(38, 38)
+		emitter.Rotation = NumberRange.new(0, 360)
+		emitter.RotSpeed = NumberRange.new(-120, 120)
+		emitter.Acceleration = Vector3.new(0, 3, 0)
+		emitter.Enabled = false
+		emitter.Parent = root
+		return emitter
+	end
+	while true do
+		task.wait(0.08)
+		for _, p in ipairs(PlayersService:GetPlayers()) do
+			local char = p.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			local isLucky = p:GetAttribute("IsLucky") == true
+			if root and hum then
+				if isLucky then
+					local emitter = ensureLuckStars(root)
+					local vel = root.AssemblyLinearVelocity
+					local horizSpeed = math.sqrt(vel.X * vel.X + vel.Z * vel.Z)
+					local moving = hum.MoveDirection.Magnitude > 0.1 or horizSpeed > 1.8
+					emitter.Enabled = moving
+				else
+					local existing = root:FindFirstChild("LuckRunStars")
+					if existing then
+						existing:Destroy()
 					end
 				end
 			end

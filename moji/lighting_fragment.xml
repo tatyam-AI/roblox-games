@@ -1,0 +1,2 @@
+<Item class="ColorGradingEffect" referent="RBX11759"><Properties><token name="TonemapperPreset">1</token><bool name="Enabled">true</bool><string name="Name">ColorGrading</string></Properties></Item>
+<Item class="BloomEffect" referent="RBX11760"><Properties><float name="Intensity">0</float><float name="Size">24</float><float name="Threshold">0.949999988</float><bool name="Enabled">true</bool><string name="Name">Bloom</string></Properties></Item>

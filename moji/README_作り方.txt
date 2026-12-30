@@ -1,3 +1,30 @@
+文字を盗め！ v14（2026-12-31統合）
+
+達也とSALがStudioで作った 文字を盗め_v14_asset_manual.rbxlx を正として
+統合した版。PCの D:\document\roblox に新しいファイルがたまっていくので、
+「統合して」と言われたらそのフォルダの最新ファイルで統合し直す。
+
+■ 統合の手順
+1. 最新 .rbxlx を取り込み、MojiServer / MojiClient を
+   1_ServerScriptService_Moji.lua / 2_StarterPlayerScripts_Moji.lua に反映
+   （GlyphData1〜4は差分を確認してから）
+2. python3 extract_assets.py <最新.rbxlx>
+   → assets_fragment.xml / lighting_fragment.xml を再生成
+   （スクリプト・Camera・SpawnLocationは取り込まない）
+3. python3 build_v14.py → ~/workspace/文字を盗め_v14.rbxlx
+4. GitHub tatyam-AI/roblox-games の moji/ にアップして読み戻し確認
+
+■ v13〜v14で増えたもの（SAL側）
+- マップ東側を1.5倍に拡張（最果てまで x=1855）
+- スピード上限の解放制（初期上限33、ランニングマシンで解放）
+- 卵が「文字の入った本」の見た目に。巣の周りに背の低い草
+- 石造りアーチ門・石橋・護岸で見た目統一、エリア進入タイトル表示
+- 昼夜で太陽・月が動く。Studioテスト時は昼固定・初期スピード40
+- 木・丘・滝などのアセットをサーバーが自動配置（WorkspaceのAssets等が素材）
+- 合言葉ヒントに素材エリア名、増築で文字・石板を消費、花火の幸運が周囲にも
+- 注意: ログハウス（隠し卵の小屋の外見）はv14ファイルに入っていない
+- 注意: サーバーのトップレベルlocalが199個（上限200）。次に足すときは注意
+
 文字を盗め！ v8 の作り方
 
 「卵を盗む」系の仕組みで、モンスターの代わりに文字が生まれるゲームです。
