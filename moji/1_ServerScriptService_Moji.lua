@@ -3205,9 +3205,12 @@ local function makeSpeechBubble(parent, offsetY)
 	return gui, label
 end
 
-local world = Instance.new("Folder")
-world.Name = "MojiGame"
-world.Parent = workspace
+local world = workspace:FindFirstChild("MojiGame")
+if not world then
+	world = Instance.new("Folder")
+	world.Name = "MojiGame"
+	world.Parent = workspace
+end
 
 -- ===== ヘッドライト（買い切りの装備）=====
 -- 夜だけ自動でつき、サーチライトのように進む方向だけを照らす。
@@ -7068,6 +7071,12 @@ end
 -- 石碑に出す無料ヒント（次の門の合言葉の言い換え1つ＋素材エリア手がかり）。
 -- 本人の分だけを本人に送る。候補一覧や他人の合言葉は送らない。
 local function stoneHintText(player)
+	if V12.arenaStoneHintOverride then
+		local arenaOverride = V12.arenaStoneHintOverride(player)
+		if arenaOverride then
+			return arenaOverride
+		end
+	end
 	local gate = nextGate(player)
 	if not gate then
 		return "…"
@@ -7264,24 +7273,32 @@ local function pickEggChar(player, candidates, glow, nestDef, bonusGlow)
 		end
 	end
 	local totalWeight, weights = 0, {}
-	-- v13: 手持ちの文字と組んで未発見の言葉になりやすい文字を少し出やすくする
-	-- （おまもり・救済・呼ぶボタンの価値を損なわない控えめ補正）
-	local synergyChars = {}
+	-- v14_asset: 手持ちの文字と繋がりやすい未発見レシピの文字を少し出やすくする
+	-- （おまもり・救済・呼ぶボタンのバランスを崩さない控えめな段階補正）
+	local synergyScore = {}
 	if owned and state then
 		for _, entry in ipairs(COMBOS) do
-			if not state.discovered[entry.id] and entry.recipes then
+			if not state.discovered[entry.id] and entry.recipes and entry.kind ~= 40 then
 				for _, recipe in ipairs(entry.recipes) do
-					local hasOwned = false
+					local counts, missing = {}, {}
+					local ownedHit = 0
 					for _, ch in ipairs(recipe) do
-						if (owned[ch] or 0) > 0 then
-							hasOwned = true
-							break
+						counts[ch] = (counts[ch] or 0) + 1
+					end
+					for ch, needCount in pairs(counts) do
+						local have = owned[ch] or 0
+						if have > 0 then
+							ownedHit = ownedHit + 1
+						end
+						if have < needCount then
+							table.insert(missing, ch)
 						end
 					end
-					if hasOwned then
-						for _, ch in ipairs(recipe) do
+					if ownedHit > 0 and #missing > 0 then
+						local bonus = (#missing == 1) and 2.1 or 1.1
+						for _, ch in ipairs(missing) do
 							if (owned[ch] or 0) < 2 then
-								synergyChars[ch] = true
+								synergyScore[ch] = math.min(3.5, (synergyScore[ch] or 0) + bonus)
 							end
 						end
 					end
@@ -7307,8 +7324,9 @@ local function pickEggChar(player, candidates, glow, nestDef, bonusGlow)
 			-- 持っていない文字（新しい文字）も少し寄る
 			weight = 1 + g
 		end
-		if synergyChars[candidate[1]] then
-			weight = weight + 1.5
+		local syn = synergyScore[candidate[1]]
+		if syn and syn > 0 then
+			weight = weight + syn
 		end
 		weights[i] = weight
 		totalWeight = totalWeight + weight
@@ -7684,25 +7702,34 @@ function stealEgg(nest, player)
 	end
 	local eggIndex = #carried.eggs
 
-	-- 本を頭の上にくっつける（運搬中に下が頭へ見切れないよう高さとサイズを補正）
+	-- 本を今の半分くらいのサイズにして、キャラの横にふわふわ浮かせて追従させる（視界を妨げない）
 	egg.Anchored = false
 	egg.Massless = true
-	local halfH = egg.Size.Y * 0.5
-	local extraY = math.max(0, halfH - 1.8)
+	egg.Size = egg.Size * 0.5
 	local offsets = {
-		{ 0, 5.2 + extraY, 0 },
-		{ -1.9, 5.0 + extraY, 0.7 },
-		{ 1.9, 5.0 + extraY, 0.7 },
-		{ -1.2, 6.8 + extraY, -0.5 },
-		{ 1.2, 6.8 + extraY, -0.5 },
+		{ 2.6, 1.0, 0.8 },
+		{ -2.6, 1.0, 0.8 },
+		{ 3.4, 1.7, 0.1 },
+		{ -3.4, 1.7, 0.1 },
+		{ 2.9, 0.2, 1.5 },
 	}
 	local offset = offsets[math.min(eggIndex, #offsets)]
-	egg.CFrame = root.CFrame
-		* CFrame.new(offset[1], offset[2], offset[3])
-	local weld = Instance.new("WeldConstraint")
+	local baseC0 = CFrame.new(offset[1], offset[2], offset[3])
+	local weld = Instance.new("Weld")
+	weld.Name = "CarryBookWeld"
 	weld.Part0 = root
 	weld.Part1 = egg
+	weld.C0 = baseC0
 	weld.Parent = egg
+	task.spawn(function()
+		local phase = eggIndex * 1.15
+		while weld and weld.Parent and egg and egg.Parent and root and root.Parent do
+			local bob = math.sin(os.clock() * 3.0 + phase) * 0.35
+			local tilt = math.sin(os.clock() * 2.1 + phase) * 0.08
+			weld.C0 = baseC0 * CFrame.new(0, bob, 0) * CFrame.Angles(0, tilt, tilt * 0.5)
+			task.wait(0.05)
+		end
+	end)
 	if (entry.glowStage or 0) > 0 then
 		V12.applyGlowVisual(egg, entry.glowStage,
 			nest.def and nest.def.golden)
@@ -9041,6 +9068,9 @@ end
 do
 	local pitCooldown = {} -- [player] = 次に落ちられる時刻
 	local function returnToBase(player)
+		if V12.resetArenaPlayer then
+			V12.resetArenaPlayer(player, "", false)
+		end
 		local character = player.Character
 		local root = character
 			and character:FindFirstChild("HumanoidRootPart")
@@ -9067,11 +9097,15 @@ do
 					and character:FindFirstChildOfClass("Humanoid")
 				if root and humanoid and humanoid.Health > 0 then
 					local pos = root.Position
-					-- マップ外（壁をすり抜けた等の保険。X東端1855に合わせて1870へ更新）
-					if pos.Y < -20 or pos.X < -95 or pos.X > 1870
+					-- マップ外（壁をすり抜けた等の保険。円形闘技場: 中心(-420,42,0)・半径60+余裕70は除外）
+					local adx = pos.X - (-420)
+					local adz = pos.Z
+					local inArenaBox = player:GetAttribute("InArena") == true
+						and pos.Y >= 20 and (adx * adx + adz * adz) <= (70 * 70)
+					if not inArenaBox and (pos.Y < -20 or pos.X < -95 or pos.X > 1870
 						or pos.Z > 290 or pos.Z < -470
 						or (math.abs(pos.Z) > 125
-							and (pos.X < -35 or pos.X > 215)) then
+							and (pos.X < -35 or pos.X > 215))) then
 						if carrying[player] then
 							endCarry(player, false)
 						end
@@ -9891,6 +9925,9 @@ local function registerDiscovery(player, entry)
 			gate = candidate
 			break
 		end
+	end
+	if V12.onArenaWordDiscovered and not state.loading then
+		V12.onArenaWordDiscovered(player, entry.result)
 	end
 	if gate and not state.loading then
 		REM.openGate:FireClient(player, gate.index)
@@ -10879,6 +10916,20 @@ function V12.autoBag(state, kind, count)
 		state.bagItems[kind] = (state.bagItems[kind] or 0) + add
 	end
 end
+local function ensurePocket(state)
+	if not state then
+		return { "flute", "wing", "firework", "speed", "jump" }
+	end
+	if type(state.pocket) ~= "table" then
+		state.pocket = { "flute", "wing", "firework", "speed", "jump" }
+	end
+	for i = 1, 5 do
+		if type(state.pocket[i]) ~= "string" then
+			state.pocket[i] = ""
+		end
+	end
+	return state.pocket
+end
 local function itemCounts(state)
 	local counts = {}
 	for kind in pairs(V12.ITEM_PRICES) do
@@ -10890,6 +10941,11 @@ local function itemCounts(state)
 			and state.bagItems[kind] or 0
 	end
 	counts.bagTotal = V12.bagTotal(state)
+	local pocket = ensurePocket(state)
+	counts.pocket = {}
+	for i = 1, 5 do
+		counts.pocket[i] = pocket[i] or ""
+	end
 	return counts
 end
 
@@ -13336,7 +13392,14 @@ Players.PlayerRemoving:Connect(function(player)
 end)
 
 -- ===== v14_asset: 安全チェック・色味調整・垂直維持の自動配置・外周壁 =====
+-- 手動で配置・削除・グループ化したアセットを上書き・消去しないよう OFF にしています。
+-- テストプレイ中の自動配置を一度だけコピー（ベイク）したいときは true に戻してください。
+local ENABLE_AUTO_ASSET_PLACEMENT = true
 task.spawn(function()
+	if not ENABLE_AUTO_ASSET_PLACEMENT then
+		print("[文字を盗め v14_asset] 自動配置は OFF（Studioの手動配置・グループ化をそのまま維持）")
+		return
+	end
 	local ServerStorage = game:GetService("ServerStorage")
 	local rng = Random.new(14002)
 
@@ -13394,12 +13457,20 @@ task.spawn(function()
 		Baseplate = true,
 		Terrain = true,
 		Camera = true,
+		Hill = true,
+		hill = true,
+		WaterFall = true,
+		["Water Fall"] = true,
+		["Water Fall "] = true,
+		["Hills snow"] = true,
+		Hills_snow = true,
+		Volcano = true,
 	}
 	local sampleKeywords = {
 		"tree", "forest", "grass", "bush", "flower", "rock",
 		"snow", "winter", "desert", "cactus", "palm",
 		"beach", "cave", "crystal", "mystic",
-		"hill", "waterfall", "water fall", "rocks_cave", "sketchfab_model",
+		"rocks_cave", "sketchfab_model",
 	}
 	local function looksLikeSampleAsset(name)
 		local lower = string.lower(name)
@@ -15079,4 +15150,1297 @@ task.spawn(function()
 		.. " / 基地土台=" .. baseFoundCount
 		.. " / 自動配置数=" .. totalPlaced
 		.. " / 岩積み外周壁作成完了")
+end)
+
+-- ===== v14_asset: ポケット（クイックスロット5枠）同期 =====
+do
+	local pocketActionRemote = makeRemote("RemoteFunction", "PocketAction")
+	local POCKET_ALLOWED = {
+		flute = true, wing = true, firework = true, speed = true,
+		jump = true, radar = true, shield = true, glowup = true,
+		bell = true, income = true, call = true,
+	}
+	pocketActionRemote.OnServerInvoke = function(player, action, slotIndex, kind)
+		local state = playerState[player]
+		if not state then
+			return { success = false, itemCounts = itemCounts(state) }
+		end
+		local pocket = ensurePocket(state)
+		if action == "set" then
+			local idx = tonumber(slotIndex)
+			if not idx or idx < 1 or idx > 5 then
+				return { success = false, itemCounts = itemCounts(state) }
+			end
+			idx = math.floor(idx)
+			if kind == "" or kind == nil then
+				pocket[idx] = ""
+			elseif type(kind) == "string" and POCKET_ALLOWED[kind] then
+				pocket[idx] = kind
+			else
+				return { success = false, itemCounts = itemCounts(state) }
+			end
+			return { success = true, itemCounts = itemCounts(state) }
+		elseif action == "get" then
+			return { success = true, itemCounts = itemCounts(state) }
+		end
+		return { success = false, itemCounts = itemCounts(state) }
+	end
+end
+
+-- ===== v14_asset: 闘技場（文字を集めて合言葉 → ゲート出現 → 8連戦＆高度AI守り手＆ドラゴン撃破演出） =====
+task.spawn(function()
+	local TweenService = game:GetService("TweenService")
+	local arenaEventRemote = makeRemote("RemoteEvent", "ArenaEvent")
+	local arenaActionRemote = makeRemote("RemoteFunction", "ArenaAction")
+
+	local ARENA_CENTER = Vector3.new(-420, 42, 0)
+	local ARENA_RADIUS = 60
+	local ARENA_WALL_COUNT = 24
+	local RETURN_POS = Vector3.new(-62, 4, -48)
+	local GATE_VIEW_POS = Vector3.new(-57.5, 4, -48)
+	local GATE_POS = Vector3.new(-77.5, 0, -48)
+	local MONSTER_ATTACK_DMG = 15
+	local MONSTER_ATTACK_INTERVAL = 1.6
+	local PLAYER_MAX_HP = 100
+
+	local ARENA_STAGES = {
+		{ kind = "cat", name = "ひらがなの守り手", maxHp = 100, speed = 20.5, dmg = 10, reward = 150000 },
+		{ kind = "dog", name = "1年生の守り手", maxHp = 130, speed = 25, dmg = 12, reward = 250000 },
+		{ kind = "bird", name = "2年生の守り手", maxHp = 160, speed = 28, dmg = 14, reward = 400000 },
+		{ kind = "fox", name = "3年生の守り手", maxHp = 190, speed = 31, dmg = 16, reward = 600000 },
+		{ kind = "bear", name = "4年生の守り手", maxHp = 230, speed = 35, dmg = 18, reward = 900000 },
+		{ kind = "wolf", name = "5年生の守り手", maxHp = 270, speed = 39, dmg = 20, reward = 1300000 },
+		{ kind = "tiger", name = "6年生の守り手", maxHp = 320, speed = 44.5, dmg = 22, reward = 1800000 },
+		{ kind = "dragon", name = "最果てのドラゴン", maxHp = 420, speed = 50, dmg = 26, reward = 3000000 },
+	}
+
+	-- 既存のCOMBOSで実際に文字を集めて作れる四字熟語を合言葉に使用
+	local ARENA_RIDDLE_POOL = {
+		{
+			word = "花鳥風月",
+			hints = {
+				"自然の美しい景色を表す四字熟語",
+				"春の象徴・空を飛ぶ生き物・頬をなでるもの・夜の光（4文字）",
+				"最初の2文字は「花鳥」",
+				"4文字すべて並べると「花・鳥・風・月」",
+			},
+			prices = { 100000, 300000, 1000000 },
+		},
+		{
+			word = "一石二鳥",
+			hints = {
+				"ひとつの行動で二つのよい結果を得る四字熟語",
+				"ひとつの硬いものと、二羽の飛ぶ生き物（4文字）",
+				"最初の2文字は「一石」",
+				"4文字すべて並べると「一・石・二・鳥」",
+			},
+			prices = { 100000, 300000, 1000000 },
+		},
+		{
+			word = "七転八起",
+			hints = {
+				"何度失敗してもあきらめずに立ち上がる四字熟語",
+				"数字の7・ころぶ・数字の8・おきる（4文字）",
+				"最初の2文字は「七転」",
+				"4文字すべて並べると「七・転・八・起」",
+			},
+			prices = { 100000, 300000, 1000000 },
+		},
+	}
+
+	local arenaSessions = {}
+	local arenaUnlockedPlayers = {}
+	local arenaBeatenStages = {} -- [player] = { [stageIdx] = true } 一度勝った相手からは賞金なし
+	local arenaRiddleData = {}
+	local arenaEnteredBefore = {}
+	local lockedMoveStats = {}
+
+	local function ensureArenaRiddle(player)
+		local r = arenaRiddleData[player]
+		if not r then
+			local def = ARENA_RIDDLE_POOL[math.random(1, #ARENA_RIDDLE_POOL)]
+			r = {
+				word = def.word,
+				hints = def.hints,
+				prices = def.prices,
+				hintLevel = 0,
+				discovered = false,
+			}
+			arenaRiddleData[player] = r
+		end
+		return r
+	end
+
+	local function currentArenaHintText(player)
+		local r = ensureArenaRiddle(player)
+		local idx = math.clamp((r.hintLevel or 0) + 1, 1, #r.hints)
+		return r.hints[idx] or "…"
+	end
+
+	local function pushArenaStoneHint(player)
+		local r = arenaRiddleData[player]
+		if r and r.discovered and not arenaUnlockedPlayers[player] then
+			REM.stoneHint:FireClient(player, "【闘技場の謎】" .. currentArenaHintText(player))
+		end
+	end
+
+	V12.arenaStoneHintOverride = function(player)
+		local r = arenaRiddleData[player]
+		if r and r.discovered and not arenaUnlockedPlayers[player] then
+			return "【闘技場の謎】" .. currentArenaHintText(player)
+		end
+		return nil
+	end
+
+	local function hasDiscoveredArenaWord(player, word)
+		local state = playerState[player]
+		if not state or not word then return false end
+		for _, entry in ipairs(COMBOS) do
+			if entry.result == word and state.discovered and state.discovered[entry.id] then
+				return true
+			end
+		end
+		return false
+	end
+
+	local function buyArenaHint(player)
+		local r = ensureArenaRiddle(player)
+		r.discovered = true
+		local nextLevel = (r.hintLevel or 0) + 1
+		local maxLevel = #r.hints - 1
+		if nextLevel > maxLevel then
+			return {
+				success = false,
+				message = "これ以上ヒントはないよ",
+				hint = currentArenaHintText(player),
+				hintLevel = r.hintLevel,
+				maxHintLevel = maxLevel,
+				nextPrice = nil,
+			}
+		end
+		local price = r.prices[nextLevel] or 100000
+		local money = getMoney(player)
+		if not money or money.Value < price then
+			return {
+				success = false,
+				message = "お金がたりないよ（" .. tostring(price) .. "円ひつよう）",
+				hint = currentArenaHintText(player),
+				hintLevel = r.hintLevel,
+				maxHintLevel = maxLevel,
+				nextPrice = price,
+			}
+		end
+		money.Value = money.Value - price
+		r.hintLevel = nextLevel
+		pushArenaStoneHint(player)
+		V12.playSound(player, "win")
+		return {
+			success = true,
+			message = "💡 ヒントLv" .. nextLevel .. "を解放！石板にも刻まれたよ",
+			hint = currentArenaHintText(player),
+			hintLevel = r.hintLevel,
+			maxHintLevel = maxLevel,
+			nextPrice = r.prices[r.hintLevel + 1],
+		}
+	end
+
+	local function setPlayerMoveLocked(player, locked)
+		local char = player and player.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if locked then
+			if hum and not lockedMoveStats[player] then
+				lockedMoveStats[player] = {
+					walk = hum.WalkSpeed,
+					jump = hum.JumpPower,
+				}
+			end
+			if hum then
+				hum.WalkSpeed = 0
+				hum.JumpPower = 0
+			end
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if root then
+				root.AssemblyLinearVelocity = Vector3.zero
+			end
+		else
+			local saved = lockedMoveStats[player]
+			lockedMoveStats[player] = nil
+			if hum then
+				if saved and saved.walk and saved.walk > 0 then
+					hum.WalkSpeed = saved.walk
+				end
+				if saved and saved.jump and saved.jump > 0 then
+					hum.JumpPower = saved.jump
+				end
+			end
+		end
+	end
+
+	local arenaGateRevealed = false
+	local arenaGateRevealedAt = 0
+	local activeMonsterModel = nil
+	local activeHpGui = nil
+	local activeHpText = nil
+	local activeStatusText = nil
+	local activeMonsterPos = ARENA_CENTER + Vector3.new(29, 5, 0)
+	local activeMonsterBaseY = ARENA_CENTER.Y + 4
+	local activeMonsterLook = Vector3.new(-1, 0, 0)
+
+	local existingArena = world:FindFirstChild("MojiArena")
+	if existingArena then existingArena:Destroy() end
+	local arenaFolder = Instance.new("Folder")
+	arenaFolder.Name = "MojiArena"
+	arenaFolder.Parent = world
+
+	-- 円形闘技場本体（半径60）
+	local floor = Instance.new("Part")
+	floor.Name = "ArenaFloor"
+	floor.Shape = Enum.PartType.Cylinder
+	floor.Size = Vector3.new(2, ARENA_RADIUS * 2, ARENA_RADIUS * 2)
+	floor.CFrame = CFrame.new(ARENA_CENTER) * CFrame.Angles(0, 0, math.rad(90))
+	floor.Material = Enum.Material.Slate
+	floor.Color = Color3.fromRGB(68, 62, 82)
+	floor.Anchored = true
+	floor.CanCollide = true
+	floor.Parent = arenaFolder
+
+	local ring = Instance.new("Part")
+	ring.Name = "ArenaRing"
+	ring.Shape = Enum.PartType.Cylinder
+	ring.Size = Vector3.new(0.4, ARENA_RADIUS * 1.6, ARENA_RADIUS * 1.6)
+	ring.CFrame = CFrame.new(ARENA_CENTER + Vector3.new(0, 1.05, 0))
+		* CFrame.Angles(0, 0, math.rad(90))
+	ring.Material = Enum.Material.Cobblestone
+	ring.Color = Color3.fromRGB(110, 102, 134)
+	ring.Anchored = true
+	ring.CanCollide = false
+	ring.Parent = arenaFolder
+
+	local segAngle = (math.pi * 2) / ARENA_WALL_COUNT
+	local segLen = 2 * ARENA_RADIUS * math.tan(segAngle * 0.5) + 1.2
+	for i = 0, ARENA_WALL_COUNT - 1 do
+		local ang = i * segAngle
+		local wx = math.cos(ang) * ARENA_RADIUS
+		local wz = math.sin(ang) * ARENA_RADIUS
+		local pos = ARENA_CENTER + Vector3.new(wx, 6, wz)
+		local wall = Instance.new("Part")
+		wall.Name = "ArenaWall"
+		wall.Size = Vector3.new(segLen, 12, 3)
+		wall.CFrame = CFrame.lookAt(pos, Vector3.new(ARENA_CENTER.X, pos.Y, ARENA_CENTER.Z))
+		wall.Material = Enum.Material.Slate
+		wall.Color = (i % 2 == 0) and Color3.fromRGB(54, 48, 70) or Color3.fromRGB(66, 58, 84)
+		wall.Anchored = true
+		wall.CanCollide = true
+		wall.Parent = arenaFolder
+	end
+
+	-- 出口ポータル（非表示・無効）
+	local exitPad = Instance.new("Part")
+	exitPad.Name = "ArenaExitPad"
+	exitPad.Size = Vector3.new(6, 0.5, 6)
+	exitPad.Position = ARENA_CENTER + Vector3.new(-42, 1.25, 0)
+	exitPad.Material = Enum.Material.Neon
+	exitPad.Color = Color3.fromRGB(120, 220, 255)
+	exitPad.Transparency = 1
+	exitPad.Anchored = true
+	exitPad.CanCollide = false
+	exitPad.Parent = arenaFolder
+	local exitPrompt = Instance.new("ProximityPrompt")
+	exitPrompt.ActionText = "安全地帯に戻る"
+	exitPrompt.ObjectText = "出口ゲート"
+	exitPrompt.HoldDuration = 0.2
+	exitPrompt.MaxActivationDistance = 12
+	exitPrompt.Enabled = false
+	exitPrompt.Parent = exitPad
+
+	local function clearActiveMonster()
+		if activeMonsterModel and activeMonsterModel.Parent then
+			activeMonsterModel:Destroy()
+		end
+		activeMonsterModel = nil
+		activeHpGui = nil
+		activeHpText = nil
+		activeStatusText = nil
+	end
+
+	local function setMonsterStatusLabel(text, color)
+		if not activeStatusText then return end
+		if text and text ~= "" then
+			activeStatusText.Text = text
+			activeStatusText.TextColor3 = color or Color3.fromRGB(255, 240, 120)
+			activeStatusText.Visible = true
+		else
+			activeStatusText.Text = ""
+			activeStatusText.Visible = false
+		end
+	end
+
+	-- 安全地帯の西の岩壁（Wall_West）に同化させた隠れた石碑
+	local riddleStone = Instance.new("Part")
+	riddleStone.Name = "ArenaRiddleStone"
+	riddleStone.Size = Vector3.new(4.2, 7.6, 5.4)
+	riddleStone.Position = GATE_POS + Vector3.new(-0.8, 3.6, 0)
+	riddleStone.Material = Enum.Material.Rock
+	riddleStone.Color = Color3.fromRGB(106, 106, 96)
+	riddleStone.Anchored = true
+	riddleStone.CanCollide = true
+	riddleStone.Parent = arenaFolder
+	local riddlePrompt = Instance.new("ProximityPrompt")
+	riddlePrompt.ActionText = "しらべる"
+	riddlePrompt.ObjectText = "壁の岩"
+	riddlePrompt.HoldDuration = 0.25
+	riddlePrompt.MaxActivationDistance = 7
+	riddlePrompt.RequiresLineOfSight = false
+	riddlePrompt.Parent = riddleStone
+
+	-- 最果ての奥の壁のヒント仕掛け
+	local endHintPart = Instance.new("Part")
+	endHintPart.Name = "EndWallHintTrigger"
+	endHintPart.Size = Vector3.new(2.2, 8, 5.2)
+	endHintPart.Position = Vector3.new(1852, 4, 0)
+	endHintPart.Material = Enum.Material.Slate
+	endHintPart.Color = Color3.fromRGB(72, 58, 106)
+	endHintPart.Transparency = 0.15
+	endHintPart.Anchored = true
+	endHintPart.CanCollide = false
+	endHintPart.Parent = arenaFolder
+	local endHintPrompt = Instance.new("ProximityPrompt")
+	endHintPrompt.ActionText = "石碑を読む"
+	endHintPrompt.ObjectText = "古びた石碑"
+	endHintPrompt.HoldDuration = 0.25
+	endHintPrompt.MaxActivationDistance = 5.5
+	endHintPrompt.RequiresLineOfSight = false
+	endHintPrompt.Parent = endHintPart
+	endHintPrompt.Triggered:Connect(function(player)
+		local r = ensureArenaRiddle(player)
+		r.discovered = true
+		pushArenaStoneHint(player)
+		announce(player, "……『始まりの地、西の岩壁に隠された石に、古の言葉が刻まれている』")
+	end)
+	local endHintCooldown = {}
+	task.spawn(function()
+		while true do
+			task.wait(0.8)
+			local now = os.clock()
+			for _, player in ipairs(Players:GetPlayers()) do
+				local char = player.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if root
+					and math.abs(root.Position.X - endHintPart.Position.X) <= 4.5
+					and math.abs(root.Position.Z - endHintPart.Position.Z) <= 3.5 then
+					if not endHintCooldown[player] or now - endHintCooldown[player] >= 25 then
+						endHintCooldown[player] = now
+						local r = ensureArenaRiddle(player)
+						r.discovered = true
+						pushArenaStoneHint(player)
+						announce(player, "……『始まりの地、西の岩壁に隠された石に、古の言葉が刻まれている』")
+					end
+				end
+			end
+		end
+	end)
+
+	-- 背景の西壁から出現する闘技場ゲート（初期は地面の下）
+	local gateModel = Instance.new("Model")
+	gateModel.Name = "ArenaGate"
+	gateModel.Parent = arenaFolder
+	local gateParts = {}
+	for _, side in ipairs({ -1, 1 }) do
+		local p = Instance.new("Part")
+		p.Name = "GatePillar"
+		p.Size = Vector3.new(3, 14, 3)
+		p.Position = GATE_POS + Vector3.new(1.5, -7, side * 6)
+		p.Material = Enum.Material.Cobblestone
+		p.Color = Color3.fromRGB(115, 78, 165)
+		p.Anchored = true
+		p.CanCollide = false
+		p.Parent = gateModel
+		table.insert(gateParts, p)
+	end
+	local topBar = Instance.new("Part")
+	topBar.Name = "GateTop"
+	topBar.Size = Vector3.new(3, 3, 15)
+	topBar.Position = GATE_POS + Vector3.new(1.5, -1.5, 0)
+	topBar.Material = Enum.Material.Slate
+	topBar.Color = Color3.fromRGB(150, 110, 210)
+	topBar.Anchored = true
+	topBar.CanCollide = false
+	topBar.Parent = gateModel
+	table.insert(gateParts, topBar)
+	local portal = Instance.new("Part")
+	portal.Name = "ArenaPortal"
+	portal.Size = Vector3.new(0.5, 12, 10)
+	portal.Position = GATE_POS + Vector3.new(1.5, -8, 0)
+	portal.Material = Enum.Material.Neon
+	portal.Color = Color3.fromRGB(165, 95, 255)
+	portal.Transparency = 0.25
+	portal.Anchored = true
+	portal.CanCollide = false
+	portal.Parent = gateModel
+	local gatePrompt = Instance.new("ProximityPrompt")
+	gatePrompt.ActionText = "闘技場に入る"
+	gatePrompt.ObjectText = "闘技場ゲート"
+	gatePrompt.HoldDuration = 0.25
+	gatePrompt.MaxActivationDistance = 12
+	gatePrompt.RequiresLineOfSight = false
+	gatePrompt.Enabled = false
+	gatePrompt.Parent = portal
+	table.insert(gateParts, portal)
+
+	local portalTouchCooldown = {}
+
+	local function movePlayerToGateView(player)
+		local char = player and player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if root then
+			root.AssemblyLinearVelocity = Vector3.zero
+			root.CFrame = CFrame.lookAt(GATE_VIEW_POS, Vector3.new(GATE_POS.X, GATE_VIEW_POS.Y, GATE_POS.Z))
+		end
+	end
+
+	local function revealArenaGate(player)
+		if not arenaGateRevealed then
+			arenaGateRevealed = true
+			arenaGateRevealedAt = os.clock()
+			-- ゲート出現後は石碑の「調べる」アイコンを非表示にする
+			riddleStone:SetAttribute("GateRevealed", true)
+			riddlePrompt.Enabled = false
+			for _, p in ipairs(gateParts) do
+				TweenService:Create(p, TweenInfo.new(2.0, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Position = p.Position + Vector3.new(0, 14, 0),
+				}):Play()
+			end
+			task.delay(2.0, function()
+				if gatePrompt and gatePrompt.Parent then
+					gatePrompt.Enabled = true
+				end
+			end)
+			announceAll("⚡ 背景の地面から『闘技場ゲート』が姿を現した！")
+		end
+	end
+
+	local function hasReachedEnd(player)
+		if isStudioTest then return true end
+		local g7 = GATES and GATES[7]
+		if not g7 then return false end
+		return gateUnlocked(player, g7)
+	end
+
+	local function celebrateDragonVictory(player)
+		arenaEventRemote:FireClient(player, "dragon_victory", {})
+		V12.playSound(player, "fanfare")
+		V12.playSound(player, "applause")
+		task.spawn(function()
+			local center = RETURN_POS
+			-- 花火を6発打ち上げ
+			for f = 1, 6 do
+				task.delay((f - 1) * 0.42, function()
+					local startPos = center + Vector3.new(math.random(-22, 22), 2, math.random(-22, 22))
+					local hue = math.random()
+					local rocket = makePart("VictoryFirework", Vector3.new(0.8, 1.8, 0.8), startPos, Color3.fromHSV(hue, 0.8, 1), world)
+					rocket.Material = Enum.Material.Neon
+					rocket.CanCollide = false
+					local burstPos = startPos + Vector3.new(math.random(-5, 5), 34 + math.random(0, 14), math.random(-5, 5))
+					for i = 1, 12 do
+						rocket.Position = startPos + (burstPos - startPos) * (i / 12)
+						task.wait(0.04)
+					end
+					rocket:Destroy()
+					local sparks = {}
+					for i = 1, 32 do
+						local spark = makePart("VictorySpark", Vector3.new(0.6, 0.6, 0.6), burstPos, Color3.fromHSV((hue + math.random() * 0.16) % 1, 0.85, 1), world)
+						spark.Shape = Enum.PartType.Ball
+						spark.Material = Enum.Material.Neon
+						spark.CanCollide = false
+						local theta = math.random() * math.pi * 2
+						local phi = math.acos(math.random() * 2 - 1)
+						local spd = 14 + math.random() * 16
+						table.insert(sparks, { part = spark, vel = Vector3.new(
+							math.sin(phi) * math.cos(theta) * spd,
+							math.cos(phi) * spd,
+							math.sin(phi) * math.sin(theta) * spd
+						) })
+					end
+					for step = 1, 20 do
+						for _, sp in ipairs(sparks) do
+							sp.vel = sp.vel + Vector3.new(0, -20 * 0.05, 0)
+							sp.part.Position = sp.part.Position + sp.vel * 0.05
+							sp.part.Transparency = step / 20
+						end
+						task.wait(0.05)
+					end
+					for _, sp in ipairs(sparks) do sp.part:Destroy() end
+				end)
+			end
+			-- 3D紙吹雪
+			local confetti = {}
+			local colors = {
+				Color3.fromRGB(255, 95, 110), Color3.fromRGB(255, 215, 75),
+				Color3.fromRGB(90, 220, 150), Color3.fromRGB(95, 185, 255),
+				Color3.fromRGB(215, 125, 255),
+			}
+			for c = 1, 45 do
+				local p = makePart("VictoryConfetti3D", Vector3.new(0.8, 0.15, 1.2), center + Vector3.new(math.random(-24, 24), 22 + math.random(0, 16), math.random(-24, 24)), colors[math.random(1, #colors)], world)
+				p.Material = Enum.Material.SmoothPlastic
+				p.CanCollide = false
+				table.insert(confetti, {
+					part = p,
+					vel = Vector3.new((math.random() * 2 - 1) * 4, -6 - math.random() * 5, (math.random() * 2 - 1) * 4),
+					rot = Vector3.new(math.random() * 4, math.random() * 4, math.random() * 4),
+				})
+			end
+			for step = 1, 56 do
+				for _, cf in ipairs(confetti) do
+					if cf.part and cf.part.Parent then
+						cf.part.CFrame = (cf.part.CFrame + cf.vel * 0.06) * CFrame.Angles(cf.rot.X * 0.06, cf.rot.Y * 0.06, cf.rot.Z * 0.06)
+						if step > 40 then cf.part.Transparency = (step - 40) / 16 end
+					end
+				end
+				task.wait(0.06)
+			end
+			for _, cf in ipairs(confetti) do
+				if cf.part and cf.part.Parent then cf.part:Destroy() end
+			end
+		end)
+	end
+
+	local function resetArenaPlayer(player, reasonText, teleportToBase)
+		local hadSession = arenaSessions[player] ~= nil
+		arenaSessions[player] = nil
+		portalTouchCooldown[player] = os.clock() + 1.5
+		if player then
+			player:SetAttribute("InArena", false)
+		end
+		local anyActive = false
+		for _, s in pairs(arenaSessions) do
+			if s and s.active then
+				anyActive = true
+				break
+			end
+		end
+		if not anyActive then
+			clearActiveMonster()
+		end
+		if teleportToBase and hadSession and player and player.Character then
+			local root = player.Character:FindFirstChild("HumanoidRootPart")
+			if root then
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.CFrame = CFrame.new(RETURN_POS)
+			end
+		end
+		if player then
+			arenaEventRemote:FireClient(player, "state", { active = false })
+			if reasonText and reasonText ~= "" then
+				announce(player, reasonText)
+			end
+		end
+	end
+	V12.resetArenaPlayer = resetArenaPlayer
+
+	local function exitArena(player, reasonText)
+		resetArenaPlayer(player, reasonText, true)
+	end
+
+	local function finishArenaRun(player, wonAll)
+		local session = arenaSessions[player]
+		if not session then return end
+		local payout = session.pendingReward or 0
+		local money = getMoney(player)
+		if payout > 0 and money then
+			money.Value = money.Value + payout
+		end
+		if wonAll then
+			local msg = payout > 0
+				and ("🏆 最果てのドラゴン撃破！全制覇！賞金 +" .. tostring(payout) .. "円！")
+				or "🏆 最果てのドラゴン撃破！全制覇！（獲得済みの賞金は重複なし）"
+			exitArena(player, msg)
+			celebrateDragonVictory(player)
+		else
+			local msg
+			if payout > 0 then
+				msg = "💦 " .. session.stageDef.name .. " にやられてしまった… ここまでの賞金 +" .. tostring(payout) .. "円を獲得！"
+			else
+				msg = "💦 " .. session.stageDef.name .. " にやられてしまった… 次はまたひらがなから挑戦しよう！"
+			end
+			exitArena(player, msg)
+		end
+	end
+
+	local function pushArenaState(player, session)
+		if not player or not session then return end
+		arenaEventRemote:FireClient(player, "state", {
+			active = session.active,
+			stage = session.stage,
+			maxStage = #ARENA_STAGES,
+			monsterName = session.stageDef.name,
+			playerHp = session.playerHp,
+			playerMaxHp = PLAYER_MAX_HP,
+			monsterHp = session.monsterHp,
+			monsterMaxHp = session.stageDef.maxHp,
+		})
+	end
+
+	local function applyPlayerDamageAndKnockback(player, session, dmg, fromPos, kbSpeed, wallCrashBonus)
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if not root then return end
+		session.playerHp = math.max(0, session.playerHp - dmg)
+		local diff = root.Position - fromPos
+		local flat = Vector3.new(diff.X, 0, diff.Z)
+		local dir = flat.Magnitude > 0.1 and flat.Unit or Vector3.new(-1, 0, 0)
+		root.AssemblyLinearVelocity = Vector3.new(dir.X * (kbSpeed or 38), 20, dir.Z * (kbSpeed or 38))
+		V12.playSound(player, kbSpeed and kbSpeed >= 50 and "knockback" or "playerHurt")
+		local crashedWall = false
+		if wallCrashBonus and wallCrashBonus > 0 then
+			local projected = root.Position + dir * 14
+			local dx = projected.X - ARENA_CENTER.X
+			local dz = projected.Z - ARENA_CENTER.Z
+			if math.sqrt(dx * dx + dz * dz) >= ARENA_RADIUS - 5.5 then
+				crashedWall = true
+				session.playerHp = math.max(0, session.playerHp - wallCrashBonus)
+				announce(player, "🧱 壁に激突した！ -" .. tostring(wallCrashBonus))
+			end
+		end
+		arenaEventRemote:FireClient(player, "player_hurt", {
+			intensity = crashedWall and 1.85 or ((kbSpeed and kbSpeed >= 50) and 1.35 or 1.0),
+			wallCrash = crashedWall,
+		})
+		pushArenaState(player, session)
+		if session.playerHp <= 0 then
+			finishArenaRun(player, false)
+		end
+	end
+
+	local function clampToArena(pos, margin)
+		local dx = pos.X - ARENA_CENTER.X
+		local dz = pos.Z - ARENA_CENTER.Z
+		local maxR = ARENA_RADIUS - (margin or 6.5)
+		local dist = math.sqrt(dx * dx + dz * dz)
+		if dist > maxR then
+			local ux, uz = dx / dist, dz / dist
+			return Vector3.new(ARENA_CENTER.X + ux * maxR, pos.Y, ARENA_CENTER.Z + uz * maxR), true, Vector3.new(ux, 0, uz)
+		end
+		return pos, false, Vector3.zero
+	end
+
+	local applyMonsterHit -- 前方宣言
+
+	local function spawnArenaMonster(stageDef)
+		clearActiveMonster()
+		local spec = GUARD_SPECS[stageDef.kind] or GUARD_SPECS.cat
+		activeMonsterBaseY = ARENA_CENTER.Y + 1 + spec.size * 0.5
+		-- プレイヤー(-29, 0)と半径ほど(58 studs)離れた正面(+29, 0)にスポーン
+		activeMonsterPos = ARENA_CENTER + Vector3.new(29, 1 + spec.size * 0.5, 0)
+		activeMonsterLook = Vector3.new(-1, 0, 0)
+		local model = makeGuard(stageDef.kind, activeMonsterPos)
+		model.Name = "ArenaGuard_" .. stageDef.kind
+		model.Parent = arenaFolder
+		local body = model.PrimaryPart or model:FindFirstChild("Body")
+		if body then
+			model:PivotTo(CFrame.lookAt(activeMonsterPos, Vector3.new(ARENA_CENTER.X - 29, activeMonsterPos.Y, ARENA_CENTER.Z)))
+		end
+		for _, desc in ipairs(model:GetDescendants()) do
+			if desc:IsA("BasePart") then
+				desc.Anchored = true
+				desc.CanCollide = false
+				local cd = Instance.new("ClickDetector")
+				cd.MaxActivationDistance = 90
+				cd.Parent = desc
+				local partKind = "body"
+				if desc.Name == "Body" then
+					partKind = "body"
+				elseif desc.Name == "ReachArmL" or desc.Name == "ReachArmR" or desc.Name == "ReachPawL" or desc.Name == "ReachPawR" then
+					partKind = "armor"
+				else
+					partKind = "weak"
+				end
+				cd.MouseClick:Connect(function(clickingPlayer)
+					if applyMonsterHit then
+						applyMonsterHit(clickingPlayer, partKind)
+					end
+				end)
+			end
+		end
+		if body then
+			local hpGui = Instance.new("BillboardGui")
+			hpGui.Name = "MonsterStatusGui"
+			hpGui.Size = UDim2.new(0, 170, 0, 56)
+			hpGui.StudsOffset = Vector3.new(0, spec.size * 0.8 + 2.2, 0)
+			hpGui.MaxDistance = 120
+			hpGui.Enabled = true
+			hpGui.AlwaysOnTop = true
+			hpGui.Parent = body
+			local statusText = Instance.new("TextLabel")
+			statusText.Size = UDim2.new(1, 0, 0, 26)
+			statusText.Position = UDim2.new(0, 0, 0, 0)
+			statusText.BackgroundTransparency = 1
+			statusText.Font = Enum.Font.SourceSansBold
+			statusText.TextSize = 20
+			statusText.TextStrokeTransparency = 0.4
+			statusText.TextColor3 = Color3.fromRGB(255, 240, 110)
+			statusText.Text = ""
+			statusText.Visible = false
+			statusText.Parent = hpGui
+			activeStatusText = statusText
+			activeHpGui = hpGui
+			activeHpText = nil
+		end
+		activeMonsterModel = model
+	end
+
+	local function initSessionAi(session)
+		local now = os.clock()
+		session.aiState = "chase"
+		session.aiUntil = now + 2.5
+		session.nextSpecialAt = now + 3.0 + math.random() * 2.0
+		session.chargeDir = Vector3.new(-1, 0, 0)
+		session.chargePower = 1.0
+		session.wanderAngle = math.random() * math.pi * 2
+		session.orbitPrevAngle = nil
+		session.orbitAccum = 0
+		session.orbitWarned = false
+		session.hitCombo = 0
+		session.lastHitComboAt = 0
+		session.hitShakeUntil = 0
+		session.shakeOffUntil = 0
+		session.jumpTimes = {}
+		session.nextFireAt = now + 3.8 + math.random() * 2.0
+		setMonsterStatusLabel("")
+	end
+
+	local function launchDragonFireball(player, session, targetPos)
+		if not player or not session or not session.active then return end
+		V12.playSound(player, "fireBreath")
+		local origin = activeMonsterPos + activeMonsterLook * 5 + Vector3.new(0, 1.5, 0)
+		local dirFlat = Vector3.new(targetPos.X - origin.X, 0, targetPos.Z - origin.Z)
+		local dir = dirFlat.Magnitude > 0.1 and dirFlat.Unit or Vector3.new(-1, 0, 0)
+		task.spawn(function()
+			local ball = makePart("DragonFireball", Vector3.new(3.2, 3.2, 3.2), origin, Color3.fromRGB(255, 110, 25), arenaFolder)
+			ball.Shape = Enum.PartType.Ball
+			ball.Material = Enum.Material.Neon
+			ball.CanCollide = false
+			local light = Instance.new("PointLight")
+			light.Color = Color3.fromRGB(255, 120, 30)
+			light.Range = 22
+			light.Brightness = 3
+			light.Parent = ball
+			local speed = 58
+			for step = 1, 36 do
+				if not session.active or arenaSessions[player] ~= session then break end
+				ball.Position = ball.Position + dir * (speed * 0.04)
+				local char = player.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if root and (root.Position - ball.Position).Magnitude <= 5.2 then
+					applyPlayerDamageAndKnockback(player, session, 18, ball.Position, 44, 0)
+					break
+				end
+				local dx = ball.Position.X - ARENA_CENTER.X
+				local dz = ball.Position.Z - ARENA_CENTER.Z
+				if math.sqrt(dx * dx + dz * dz) >= ARENA_RADIUS - 1 then break end
+				task.wait(0.04)
+			end
+			if ball and ball.Parent then ball:Destroy() end
+		end)
+	end
+
+	local function enterArena(player, skipFirstConfirm)
+		if not arenaUnlockedPlayers[player] and not hasReachedEnd(player) then
+			announce(player, "⛩️ 最果ての門を開いたあとで挑戦できるみたい")
+			return
+		end
+		if arenaSessions[player] and arenaSessions[player].active then
+			return
+		end
+		for other, sess in pairs(arenaSessions) do
+			if other ~= player and sess.active then
+				announce(player, "⚔️ いま他のプレイヤーが挑戦中だよ")
+				return
+			end
+		end
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not root or not hum or hum.Health <= 0 then return end
+
+		if not skipFirstConfirm and not arenaEnteredBefore[player] then
+			setPlayerMoveLocked(player, true)
+			movePlayerToGateView(player)
+			portalTouchCooldown[player] = os.clock() + 10.0
+			arenaEventRemote:FireClient(player, "confirm_first", {})
+			return
+		end
+		arenaEnteredBefore[player] = true
+		setPlayerMoveLocked(player, false)
+
+		-- 常にひらがなの守り手（stage 1）からスタート
+		local stageIdx = 1
+		local stageDef = ARENA_STAGES[stageIdx]
+		local session = {
+			active = true,
+			stage = stageIdx,
+			stageDef = stageDef,
+			monsterHp = stageDef.maxHp,
+			playerHp = PLAYER_MAX_HP,
+			pendingReward = 0,
+			lastAtk = 0,
+			lastMonAtk = os.clock() + 1.1,
+		}
+		initSessionAi(session)
+		arenaSessions[player] = session
+		player:SetAttribute("InArena", true)
+		spawnArenaMonster(stageDef)
+
+		-- 守り手(+29,0)と半径ほど離れた位置(-29,0)に向かい合ってスポーン
+		local spawnPos = ARENA_CENTER + Vector3.new(-29, 4.5, 0)
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.CFrame = CFrame.lookAt(spawnPos, Vector3.new(activeMonsterPos.X, spawnPos.Y, activeMonsterPos.Z))
+
+		pushArenaState(player, session)
+		announce(player, "⚔️ 第1戦：" .. stageDef.name .. "！")
+	end
+
+	local function checkAndUnlockArenaByWords(player)
+		if arenaUnlockedPlayers[player] then
+			revealArenaGate(player)
+			return true
+		end
+		if not hasReachedEnd(player) then
+			announce(player, "『まだこの扉を開く力が足りない……』（最果ての門を開けよう）")
+			return false
+		end
+		local r = ensureArenaRiddle(player)
+		if hasDiscoveredArenaWord(player, r.word) then
+			arenaUnlockedPlayers[player] = true
+			revealArenaGate(player)
+			announce(player, "⚡ 合言葉が響いた！背景のゲートがせり上がる…")
+			return true
+		end
+		return false
+	end
+
+	V12.onArenaWordDiscovered = function(player, word)
+		if arenaUnlockedPlayers[player] then return end
+		local r = arenaRiddleData[player]
+		if r and word == r.word and hasReachedEnd(player) then
+			arenaUnlockedPlayers[player] = true
+			revealArenaGate(player)
+			announce(player, "⚡ 合言葉「" .. word .. "」が完成した！背景のゲートがせり上がる…")
+		end
+	end
+
+	riddlePrompt.Triggered:Connect(function(player)
+		if arenaGateRevealed then return end
+		movePlayerToGateView(player)
+		if arenaUnlockedPlayers[player] then
+			revealArenaGate(player)
+		elseif hasReachedEnd(player) then
+			if checkAndUnlockArenaByWords(player) then
+				return
+			end
+			local r = ensureArenaRiddle(player)
+			r.discovered = true
+			pushArenaStoneHint(player)
+			local nextPrice = r.prices[r.hintLevel + 1]
+			arenaEventRemote:FireClient(player, "riddle", {
+				hint = currentArenaHintText(player),
+				hintLevel = r.hintLevel,
+				maxHintLevel = #r.hints - 1,
+				nextPrice = nextPrice,
+			})
+			announce(player, "『始まりの石碑に、古の言葉の謎が浮かび上がった――』")
+		else
+			announce(player, "『最果ての門を開けた者だけが、この石碑の声を読める』")
+		end
+	end)
+	gatePrompt.Triggered:Connect(enterArena)
+	portal.Touched:Connect(function(hit)
+		if not arenaGateRevealed then return end
+		if os.clock() - arenaGateRevealedAt < 2.5 then return end
+		local char = hit and hit.Parent
+		local p = char and Players:GetPlayerFromCharacter(char)
+		if not p or arenaSessions[p] then return end
+		local now = os.clock()
+		if portalTouchCooldown[p] and now < portalTouchCooldown[p] then return end
+		portalTouchCooldown[p] = now + 2.0
+		enterArena(p)
+	end)
+	exitPrompt.Triggered:Connect(function(player)
+		exitArena(player, "🚪 安全地帯に戻ったよ")
+	end)
+
+	local function onPlayerAddedArena(player)
+		player.CharacterAdded:Connect(function()
+			setPlayerMoveLocked(player, false)
+			if arenaSessions[player] or player:GetAttribute("InArena") == true then
+				resetArenaPlayer(player, "", false)
+			end
+		end)
+	end
+	for _, p in ipairs(Players:GetPlayers()) do onPlayerAddedArena(p) end
+	Players.PlayerAdded:Connect(onPlayerAddedArena)
+	Players.PlayerRemoving:Connect(function(player)
+		if arenaSessions[player] then
+			resetArenaPlayer(player, "", false)
+		end
+		setPlayerMoveLocked(player, false)
+		arenaUnlockedPlayers[player] = nil
+		arenaBeatenStages[player] = nil
+		arenaRiddleData[player] = nil
+		arenaEnteredBefore[player] = nil
+		lockedMoveStats[player] = nil
+		portalTouchCooldown[player] = nil
+	end)
+
+	applyMonsterHit = function(player, partKind)
+		local session = arenaSessions[player]
+		if not session or not session.active then
+			return { success = false }
+		end
+		local now = os.clock()
+		if now - session.lastAtk < 0.36 then
+			return { success = false }
+		end
+		local char = player.Character
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if not root or (root.Position - activeMonsterPos).Magnitude > 50 then
+			return { success = false, message = "もう少し近づこう！" }
+		end
+		session.lastAtk = now
+		local stageDef = session.stageDef
+		local dmg = 18
+		local hitMsg = "💥 命中！ -18"
+		if partKind == "weak" then
+			dmg = 34
+			hitMsg = "⚡ 弱点！ -34"
+			V12.playSound(player, "hitWeak")
+		elseif partKind == "armor" then
+			dmg = 8
+			hitMsg = "🛡️ 腕で防がれた！ -8"
+			V12.playSound(player, "hitArmor")
+		else
+			V12.playSound(player, "hit")
+		end
+		session.monsterHp = math.max(0, session.monsterHp - dmg)
+		session.hitShakeUntil = now + 0.18
+		arenaEventRemote:FireClient(player, "hit_monster", { partKind = partKind, dmg = dmg })
+
+		-- 連続被弾カウント（5連続で「ブルブル！」と引き剥がす）
+		if now - (session.lastHitComboAt or 0) <= 2.2 then
+			session.hitCombo = (session.hitCombo or 0) + 1
+		else
+			session.hitCombo = 1
+		end
+		session.lastHitComboAt = now
+
+		local pushDir = (activeMonsterPos - root.Position)
+		local push = Vector3.new(pushDir.X, 0, pushDir.Z)
+		if push.Magnitude > 0.1 then
+			local np = clampToArena(activeMonsterPos + push.Unit * (partKind == "weak" and 3.0 or 1.6), 7.5)
+			activeMonsterPos = Vector3.new(np.X, activeMonsterBaseY, np.Z)
+		end
+
+		if session.monsterHp <= 0 then
+			arenaBeatenStages[player] = arenaBeatenStages[player] or {}
+			local firstWin = not arenaBeatenStages[player][session.stage]
+			if firstWin then
+				arenaBeatenStages[player][session.stage] = true
+				session.pendingReward = (session.pendingReward or 0) + (stageDef.reward or 200000)
+			end
+			V12.playSound(player, "win")
+			local nextIdx = session.stage + 1
+			if nextIdx > #ARENA_STAGES then
+				finishArenaRun(player, true)
+				return { success = true, won = true }
+			else
+				-- 外に出ず連戦で次の守り手へ
+				local nextDef = ARENA_STAGES[nextIdx]
+				session.stage = nextIdx
+				session.stageDef = nextDef
+				session.monsterHp = nextDef.maxHp
+				session.playerHp = math.min(PLAYER_MAX_HP, session.playerHp + 25)
+				session.lastMonAtk = os.clock() + 1.2
+				initSessionAi(session)
+				spawnArenaMonster(nextDef)
+				local spawnPos = ARENA_CENTER + Vector3.new(-29, 4.5, 0)
+				root.AssemblyLinearVelocity = Vector3.zero
+				root.CFrame = CFrame.lookAt(spawnPos, Vector3.new(activeMonsterPos.X, spawnPos.Y, activeMonsterPos.Z))
+				pushArenaState(player, session)
+				local bonusNote = firstWin and ("（賞金 +" .. tostring(stageDef.reward) .. "円）") or "（獲得済み）"
+				announce(player, "🏆 " .. stageDef.name .. " 撃破！" .. bonusNote .. " → 第" .. nextIdx .. "戦：" .. nextDef.name .. "！")
+				return { success = true, nextStage = nextIdx }
+			end
+		end
+
+		-- 5連続被弾で引き剥がし発動（ハメ技対策）
+		if session.hitCombo >= 5 then
+			session.hitCombo = 0
+			session.shakeOffUntil = now + 0.55
+			setMonsterStatusLabel("ブルブル！", Color3.fromRGB(255, 165, 85))
+			V12.playSound(player, "knockback")
+			announce(player, "💢 ブルブル！" .. stageDef.name .. "に弾き飛ばされた！")
+			if (root.Position - activeMonsterPos).Magnitude <= 22 then
+				local dir = Vector3.new(root.Position.X - activeMonsterPos.X, 0, root.Position.Z - activeMonsterPos.Z)
+				local u = dir.Magnitude > 0.1 and dir.Unit or Vector3.new(-1, 0, 0)
+				root.AssemblyLinearVelocity = Vector3.new(u.X * 56, 22, u.Z * 56)
+				arenaEventRemote:FireClient(player, "player_hurt", { intensity = 1.25, wallCrash = false })
+			end
+		end
+
+		pushArenaState(player, session)
+		announce(player, hitMsg)
+		return { success = true, monsterHp = session.monsterHp, message = hitMsg }
+	end
+
+	local function triggerTauntReaction(player)
+		local session = arenaSessions[player]
+		if not session or not session.active then return end
+		if session.aiState == "dizzy" or session.aiState == "stunned" then return end
+		local now = os.clock()
+		session.aiState = "taunt_enrage"
+		session.aiUntil = now + 2.4
+		setMonsterStatusLabel("💢 挑発に乗った！", Color3.fromRGB(255, 95, 95))
+		V12.playSound(player, "anger")
+		announce(player, "💢 " .. session.stageDef.name .. "が怒って手を伸ばしてきた！")
+	end
+
+	arenaActionRemote.OnServerInvoke = function(player, action, payload)
+		if action == "check_unlock" then
+			local ok = checkAndUnlockArenaByWords(player)
+			return { success = ok }
+		elseif action == "buy_hint" then
+			return buyArenaHint(player)
+		elseif action == "confirm_enter" then
+			setPlayerMoveLocked(player, false)
+			if payload == true then
+				arenaEnteredBefore[player] = true
+				enterArena(player, true)
+				return { success = true, entered = true }
+			else
+				portalTouchCooldown[player] = os.clock() + 2.5
+				movePlayerToGateView(player)
+				return { success = true, entered = false }
+			end
+		elseif action == "attack" then
+			return applyMonsterHit(player, tostring(payload or "body"))
+		elseif action == "taunt" then
+			triggerTauntReaction(player)
+			return { success = true }
+		elseif action == "jump" then
+			local session = arenaSessions[player]
+			local char = player.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if session and session.active and root and (root.Position - activeMonsterPos).Magnitude <= 30 then
+				local now = os.clock()
+				session.jumpTimes = session.jumpTimes or {}
+				table.insert(session.jumpTimes, now)
+				for i = #session.jumpTimes, 1, -1 do
+					if now - session.jumpTimes[i] > 4.0 then
+						table.remove(session.jumpTimes, i)
+					end
+				end
+				if #session.jumpTimes >= 3 then
+					session.jumpTimes = {}
+					triggerTauntReaction(player)
+				end
+			end
+			return { success = true }
+		end
+		return { success = false }
+	end
+
+	task.spawn(function()
+		local lastStep = os.clock()
+		while true do
+			task.wait(0.05)
+			local now = os.clock()
+			local dt = math.clamp(now - lastStep, 0.01, 0.15)
+			lastStep = now
+			for player, session in pairs(arenaSessions) do
+				if session.active then
+					local char = player.Character
+					local root = char and char:FindFirstChild("HumanoidRootPart")
+					local hum = char and char:FindFirstChildOfClass("Humanoid")
+					if not root or not hum or hum.Health <= 0 then
+						finishArenaRun(player, false)
+					elseif root.Position.Y < ARENA_CENTER.Y - 12 then
+						finishArenaRun(player, false)
+					else
+						local stageDef = session.stageDef
+						local diff = root.Position - activeMonsterPos
+						local flat = Vector3.new(diff.X, 0, diff.Z)
+						local distToPlayer = flat.Magnitude
+						local dirToPlayer = distToPlayer > 0.1 and flat.Unit or Vector3.new(-1, 0, 0)
+
+						-- プレイヤーの周回判定（約2周で予兆、約5周で目を回す）
+						if session.aiState ~= "dizzy" and session.aiState ~= "stunned" and distToPlayer <= 36 then
+							local curAng = math.atan2(flat.Z, flat.X)
+							if session.orbitPrevAngle ~= nil then
+								local delta = curAng - session.orbitPrevAngle
+								while delta > math.pi do delta = delta - math.pi * 2 end
+								while delta < -math.pi do delta = delta + math.pi * 2 end
+								session.orbitAccum = (session.orbitAccum or 0) + math.abs(delta)
+								if not session.orbitWarned and session.orbitAccum >= math.pi * 4 then
+									session.orbitWarned = true
+									setMonsterStatusLabel("🌀? 目が回りそう…", Color3.fromRGB(255, 230, 120))
+								end
+								if session.orbitAccum >= math.pi * 10 then
+									-- ドラゴン(stage 8)=1.0秒、ひらがな(stage 1)=4.5秒
+									local stunDur = 1.0 + (#ARENA_STAGES - session.stage) * 0.5
+									session.aiState = "dizzy"
+									session.aiUntil = now + stunDur
+									session.orbitAccum = 0
+									session.orbitWarned = false
+									setMonsterStatusLabel("💫 目が回った！", Color3.fromRGB(160, 225, 255))
+									V12.playSound(player, "dizzy")
+									announce(player, "💫 " .. stageDef.name .. "が目を回して止まった！（" .. string.format("%.1f", stunDur) .. "秒）")
+								end
+							end
+							session.orbitPrevAngle = curAng
+						else
+							session.orbitAccum = math.max(0, (session.orbitAccum or 0) - dt * 0.9)
+							if session.orbitAccum < math.pi * 2 then
+								session.orbitWarned = false
+							end
+							session.orbitPrevAngle = nil
+						end
+
+						-- ドラゴンの火を吐く攻撃
+						if stageDef.kind == "dragon" and session.aiState ~= "dizzy" and session.aiState ~= "stunned" and now >= (session.nextFireAt or 0) then
+							session.nextFireAt = now + 4.5 + math.random() * 2.0
+							launchDragonFireball(player, session, root.Position)
+						end
+
+						-- AI状態遷移・移動
+						local lookTarget = Vector3.new(root.Position.X, activeMonsterPos.Y, root.Position.Z)
+						local st = session.aiState or "chase"
+						if st == "dizzy" or st == "stunned" then
+							if now >= (session.aiUntil or 0) then
+								session.aiState = "chase"
+								setMonsterStatusLabel("")
+							end
+						elseif st == "charge_windup" then
+							activeMonsterLook = dirToPlayer
+							if now >= (session.aiUntil or 0) then
+								session.aiState = "charge_dash"
+								session.chargeDir = dirToPlayer
+								session.aiUntil = now + 1.0
+								setMonsterStatusLabel("⚡ 突進！", Color3.fromRGB(255, 115, 70))
+							end
+						elseif st == "charge_dash" then
+							local dashSpeed = stageDef.speed * (1.85 + (session.chargePower or 1.0) * 0.7)
+							local np, hitWall = clampToArena(activeMonsterPos + session.chargeDir * (dashSpeed * dt), 6.0)
+							activeMonsterPos = Vector3.new(np.X, activeMonsterBaseY, np.Z)
+							activeMonsterLook = session.chargeDir
+							lookTarget = activeMonsterPos + activeMonsterLook * 10
+							if distToPlayer <= 8.8 and now - session.lastMonAtk >= 0.9 then
+								session.lastMonAtk = now
+								local cDmg = math.floor((stageDef.dmg or MONSTER_ATTACK_DMG) * (1.2 + (session.chargePower or 1.0) * 0.5))
+								applyPlayerDamageAndKnockback(player, session, cDmg, activeMonsterPos, 54 + (session.chargePower or 1.0) * 18, 12)
+								session.aiState = "chase"
+								setMonsterStatusLabel("")
+							elseif hitWall then
+								session.aiState = "stunned"
+								session.aiUntil = now + 2.2
+								setMonsterStatusLabel("😵 壁激突！気絶", Color3.fromRGB(255, 220, 120))
+								V12.playSound(player, "dizzy")
+								announce(player, "💫 かわした！" .. stageDef.name .. "が壁に激突して気絶している！")
+							elseif now >= (session.aiUntil or 0) then
+								session.aiState = "chase"
+								setMonsterStatusLabel("")
+							end
+						elseif st == "ambush" then
+							-- 近づくまで待ってから急に襲いかかる
+							activeMonsterLook = dirToPlayer
+							if distToPlayer <= 20 then
+								session.aiState = "charge_dash"
+								session.chargeDir = dirToPlayer
+								session.chargePower = 0.8
+								session.aiUntil = now + 0.65
+								setMonsterStatusLabel("❗ 急襲！", Color3.fromRGB(255, 95, 95))
+								V12.playSound(player, "chargeWarn")
+							elseif now >= (session.aiUntil or 0) then
+								session.aiState = "chase"
+								setMonsterStatusLabel("")
+							end
+						elseif st == "taunt_enrage" then
+							if distToPlayer > 2.2 then
+								local np = clampToArena(activeMonsterPos + dirToPlayer * (stageDef.speed * 1.32 * dt), 7.5)
+								activeMonsterPos = Vector3.new(np.X, activeMonsterBaseY, np.Z)
+								activeMonsterLook = dirToPlayer
+							end
+							if distToPlayer <= 12.0 and now - session.lastMonAtk >= 1.1 then
+								session.lastMonAtk = now
+								applyPlayerDamageAndKnockback(player, session, math.floor((stageDef.dmg or MONSTER_ATTACK_DMG) * 1.25), activeMonsterPos, 48, 0)
+							end
+							if now >= (session.aiUntil or 0) then
+								session.aiState = "chase"
+								setMonsterStatusLabel("")
+							end
+						else
+							-- 視界チェック（正面120度外ならウロウロ探す）
+							local dot = activeMonsterLook:Dot(dirToPlayer)
+							local inSight = (distToPlayer <= 14) or (dot >= -0.25)
+							if not inSight then
+								session.wanderAngle = (session.wanderAngle or 0) + (math.random() - 0.5) * 3.0 * dt
+								local wDir = Vector3.new(math.cos(session.wanderAngle), 0, math.sin(session.wanderAngle))
+								local np = clampToArena(activeMonsterPos + wDir * (stageDef.speed * 0.55 * dt), 8.0)
+								activeMonsterPos = Vector3.new(np.X, activeMonsterBaseY, np.Z)
+								activeMonsterLook = wDir
+								lookTarget = activeMonsterPos + wDir * 10
+								if not session.orbitWarned then
+									setMonsterStatusLabel("？ 探している…", Color3.fromRGB(220, 220, 255))
+								end
+							else
+								if not session.orbitWarned and now >= (session.shakeOffUntil or 0) then
+									setMonsterStatusLabel("")
+								end
+								if distToPlayer > 2.0 then
+									local moveDist = math.min(distToPlayer - 1.6, stageDef.speed * dt)
+									local np = clampToArena(activeMonsterPos + dirToPlayer * moveDist, 7.5)
+									activeMonsterPos = Vector3.new(np.X, activeMonsterBaseY, np.Z)
+									activeMonsterLook = dirToPlayer
+								end
+								if distToPlayer <= 8.8 and now - session.lastMonAtk >= MONSTER_ATTACK_INTERVAL then
+									session.lastMonAtk = now
+									applyPlayerDamageAndKnockback(player, session, stageDef.dmg or MONSTER_ATTACK_DMG, activeMonsterPos, 38, 0)
+								end
+								if now >= (session.nextSpecialAt or 0) then
+									session.nextSpecialAt = now + 4.5 + math.random() * 2.5
+									local roll = math.random()
+									if roll < 0.62 then
+										local windup = 0.6 + math.random() * 1.2
+										session.aiState = "charge_windup"
+										session.chargePower = (windup - 0.6) / 1.2
+										session.aiUntil = now + windup
+										setMonsterStatusLabel("⚠️ ため中…", Color3.fromRGB(255, 195, 85))
+										V12.playSound(player, "chargeWarn")
+									else
+										session.aiState = "ambush"
+										session.aiUntil = now + 2.8
+										setMonsterStatusLabel("…じっ", Color3.fromRGB(205, 185, 255))
+									end
+								end
+							end
+						end
+
+						-- モデルの描画更新（被弾・引き剥がし・気絶時の揺れ演出）
+						if activeMonsterModel and activeMonsterModel.Parent then
+							local shakeOffset = Vector3.zero
+							if now < (session.hitShakeUntil or 0) or now < (session.shakeOffUntil or 0) then
+								local mag = (now < (session.shakeOffUntil or 0)) and 1.4 or 0.7
+								shakeOffset = Vector3.new((math.random() * 2 - 1) * mag, 0, (math.random() * 2 - 1) * mag)
+							end
+							local baseCF = CFrame.lookAt(activeMonsterPos + shakeOffset, Vector3.new(lookTarget.X, activeMonsterPos.Y, lookTarget.Z))
+							if session.aiState == "dizzy" then
+								baseCF = baseCF * CFrame.Angles(0, math.sin(now * 10) * 0.25, math.sin(now * 8) * 0.14)
+							elseif session.aiState == "charge_windup" then
+								baseCF = baseCF * CFrame.new(0, -0.5, 0)
+							end
+							activeMonsterModel:PivotTo(baseCF)
+						end
+					end
+				end
+			end
+		end
+	end)
 end)

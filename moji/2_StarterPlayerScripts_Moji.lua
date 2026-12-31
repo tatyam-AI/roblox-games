@@ -46,6 +46,7 @@ local bagActionRemote = remotes:WaitForChild("BagAction")
 local playSfx -- 後で定義（効果音）
 
 local refreshItemBar -- 後で定義（持ち物表示）
+local pocketBarRef, refreshPocketBar -- 後で定義（ポケット5枠）
 local openCallPicker -- 後で定義
 local toggleBagPanel -- 後で定義
 local updatePanelHudVisibility -- 後で定義（ウインドウとボタンの重なり回避）
@@ -62,22 +63,22 @@ local function addCorner(instance, radius)
 	return corner
 end
 
-local function makeDisplay(position, text)
+local function makeDisplay(position, text, size, textSize)
 	local label = Instance.new("TextLabel")
-	label.Size = UDim2.new(0, 220, 0, 50)
+	label.Size = size or UDim2.new(0, 128, 0, 28)
 	label.Position = position
 	label.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	label.TextColor3 = Color3.fromRGB(0, 0, 0)
 	label.Font = Enum.Font.SourceSansBold
-	label.TextSize = 26
+	label.TextSize = textSize or 15
 	label.Text = text
 	label.Parent = gui
-	addCorner(label)
+	addCorner(label, 7)
 	return label
 end
 
-local moneyLabel = makeDisplay(UDim2.new(0, 10, 0, 64), "💰 0")
-local speedLabel = makeDisplay(UDim2.new(0, 10, 0, 124), "🏃 速さ 16")
+local moneyLabel = makeDisplay(UDim2.new(0, 10, 0, 64), "💰 0", UDim2.new(0, 128, 0, 28), 15)
+local speedLabel = makeDisplay(UDim2.new(0, 10, 0, 98), "🏃 速さ 16", UDim2.new(0, 94, 0, 25), 13)
 
 -- お金の表示: 3桁カンマ＋4桁ごとの漢字単位（万・億・兆…無量大数）。
 -- 例: 1000→「1,000」、30000000→「3,000万」、
@@ -2334,6 +2335,9 @@ function refreshItemBar(counts)
 	if itemButtons.bag then
 		itemButtons.bag.Text = "🎒\n" .. (counts.bagTotal or 0) .. "/5"
 	end
+	if refreshPocketBar then
+		refreshPocketBar(counts)
+	end
 	if bagPanel.Visible then
 		renderBag()
 	end
@@ -2561,6 +2565,9 @@ function updatePanelHudVisibility()
 	for _, button in pairs(itemButtons) do
 		button.Visible = not anyOpen
 	end
+	if pocketBarRef then
+		pocketBarRef.Visible = not anyOpen
+	end
 end
 updatePanelHudVisibility()
 
@@ -2631,6 +2638,20 @@ local SFX = {
 	buy = { { "ping", 1.35, 0.24 }, { "ping", 1.8, 0.2, 0.09 } },
 	combine = { { "ping", 1.6, 0.26 }, { "ping", 2.1, 0.24, 0.11 } },
 	fail = { { "ping", 0.55, 0.2 }, { "ping", 0.45, 0.18, 0.16 } },
+	hit = { { "land", 1.25, 0.4 }, { "swoosh", 1.6, 0.22, 0.02 } },
+	hitWeak = { { "ping", 2.4, 0.34 }, { "land", 1.5, 0.38, 0.02 }, { "ping", 3.1, 0.24, 0.08 } },
+	hitArmor = { { "land", 0.75, 0.28 }, { "ping", 0.8, 0.16, 0.02 } },
+	playerHurt = { { "oof", 0.9, 0.48 }, { "land", 0.6, 0.35, 0.04 } },
+	chargeWarn = { { "ping", 0.75, 0.26 }, { "ping", 1.05, 0.28, 0.12 } },
+	dizzy = { { "ping", 1.9, 0.2 }, { "ping", 1.4, 0.2, 0.11 }, { "ping", 1.9, 0.2, 0.22 }, { "ping", 1.4, 0.18, 0.33 } },
+	knockback = { { "swoosh", 0.75, 0.42 }, { "oof", 0.65, 0.36, 0.05 } },
+	fireBreath = { { "swoosh", 0.55, 0.42 }, { "swoosh", 0.95, 0.3, 0.12 } },
+	applause = {
+		{ "land", 1.8, 0.2 }, { "land", 2.2, 0.18, 0.09 }, { "land", 1.6, 0.2, 0.16 },
+		{ "land", 2.0, 0.2, 0.25 }, { "land", 2.4, 0.18, 0.34 }, { "land", 1.7, 0.2, 0.44 },
+		{ "land", 2.1, 0.22, 0.56 }, { "land", 1.9, 0.18, 0.68 }, { "land", 2.3, 0.18, 0.82 },
+		{ "land", 1.8, 0.16, 0.98 }, { "land", 2.2, 0.14, 1.15 },
+	},
 }
 function playSfx(kind)
 	if kind == "night" or kind == "dawn" or kind == "golden" then
@@ -2828,3 +2849,833 @@ task.spawn(function()
 		end
 	end
 end)
+
+-- ===== v14_asset: ポケット（常時表示クイックスロット5枠） =====
+;(function() -- local上限対策: 専用の枠で実行する（中身は元のまま）
+	local UserInputService = game:GetService("UserInputService")
+	local pocketActionRemote = remotes:WaitForChild("PocketAction")
+	local POCKET_USABLE = {
+		"flute", "wing", "firework", "speed", "jump",
+		"radar", "shield", "glowup", "bell", "income", "call",
+	}
+	local iconByKind = {}
+	local colorByKind = {}
+	for _, def in ipairs(ITEM_BUTTONS) do
+		iconByKind[def.kind] = def.icon
+		colorByKind[def.kind] = def.color
+	end
+
+	local pocketBar = Instance.new("Frame")
+	pocketBar.Name = "PocketBar"
+	pocketBar.AnchorPoint = Vector2.new(0.5, 1)
+	pocketBar.Position = UDim2.new(0.5, 0, 1, -12)
+	pocketBar.Size = UDim2.new(0, 326, 0, 62)
+	pocketBar.BackgroundColor3 = Color3.fromRGB(34, 34, 52)
+	pocketBar.BackgroundTransparency = 0.22
+	pocketBar.BorderSizePixel = 0
+	pocketBar.ZIndex = 20
+	pocketBar.Parent = gui
+	addCorner(pocketBar, 14)
+	pocketBarRef = pocketBar
+
+	local pickerFrame = Instance.new("Frame")
+	pickerFrame.Name = "PocketPicker"
+	pickerFrame.AnchorPoint = Vector2.new(0.5, 1)
+	pickerFrame.Position = UDim2.new(0.5, 0, 1, -80)
+	pickerFrame.Size = UDim2.new(0, 356, 0, 108)
+	pickerFrame.BackgroundColor3 = Color3.fromRGB(40, 36, 58)
+	pickerFrame.BackgroundTransparency = 0.08
+	pickerFrame.BorderSizePixel = 0
+	pickerFrame.Visible = false
+	pickerFrame.ZIndex = 26
+	pickerFrame.Parent = gui
+	addCorner(pickerFrame, 12)
+	local pickerTitle = Instance.new("TextLabel")
+	pickerTitle.Size = UDim2.new(1, -20, 0, 22)
+	pickerTitle.Position = UDim2.new(0, 10, 0, 4)
+	pickerTitle.BackgroundTransparency = 1
+	pickerTitle.Font = Enum.Font.SourceSansBold
+	pickerTitle.TextSize = 15
+	pickerTitle.TextColor3 = Color3.fromRGB(255, 240, 180)
+	pickerTitle.Text = "ポケットにセットするアイテム"
+	pickerTitle.ZIndex = 27
+	pickerTitle.Parent = pickerFrame
+	local pickerGrid = Instance.new("Frame")
+	pickerGrid.Size = UDim2.new(1, -16, 0, 74)
+	pickerGrid.Position = UDim2.new(0, 8, 0, 28)
+	pickerGrid.BackgroundTransparency = 1
+	pickerGrid.ZIndex = 27
+	pickerGrid.Parent = pickerFrame
+	local pLayout = Instance.new("UIGridLayout")
+	pLayout.CellSize = UDim2.new(0, 52, 0, 34)
+	pLayout.CellPadding = UDim2.new(0, 5, 0, 5)
+	pLayout.Parent = pickerGrid
+
+	local pocketSlots = { "flute", "wing", "firework", "speed", "jump" }
+	local latestPocketCounts = {}
+	local slotButtons = {}
+	local slotCountLabels = {}
+	local editingSlot = nil
+
+	local function usePocketSlot(idx)
+		local kind = pocketSlots[idx]
+		if not kind or kind == "" then
+			editingSlot = idx
+			pickerTitle.Text = "枠" .. idx .. " にセット（タップで選択）"
+			pickerFrame.Visible = true
+			return
+		end
+		if kind == "call" then
+			openCallPicker()
+			return
+		end
+		local ok, result = pcall(function()
+			return useItemRemote:InvokeServer(kind)
+		end)
+		if not ok or not result then
+			return
+		end
+		if result.itemCounts then
+			refreshItemBar(result.itemCounts)
+		end
+		if result.message and result.message ~= "" then
+			showAnnounce(result.message)
+		end
+		if kind == "radar" and result.success then
+			startRadar(result.markers, result.radarLength)
+		end
+	end
+
+	local function assignPocketSlot(idx, kind)
+		pickerFrame.Visible = false
+		editingSlot = nil
+		local ok, result = pcall(function()
+			return pocketActionRemote:InvokeServer("set", idx, kind)
+		end)
+		if ok and result and result.itemCounts then
+			refreshItemBar(result.itemCounts)
+		end
+	end
+
+	for _, kind in ipairs(POCKET_USABLE) do
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0, 52, 0, 34)
+		b.BackgroundColor3 = colorByKind[kind] or Color3.fromRGB(140, 140, 160)
+		b.Font = Enum.Font.SourceSansBold
+		b.TextSize = 18
+		b.Text = iconByKind[kind] or "?"
+		b.ZIndex = 28
+		b.Parent = pickerGrid
+		addCorner(b, 8)
+		b.Activated:Connect(function()
+			if editingSlot then
+				assignPocketSlot(editingSlot, kind)
+			end
+		end)
+	end
+	local clearBtn = Instance.new("TextButton")
+	clearBtn.Size = UDim2.new(0, 52, 0, 34)
+	clearBtn.BackgroundColor3 = Color3.fromRGB(110, 95, 110)
+	clearBtn.Font = Enum.Font.SourceSansBold
+	clearBtn.TextSize = 14
+	clearBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	clearBtn.Text = "空"
+	clearBtn.ZIndex = 28
+	clearBtn.Parent = pickerGrid
+	addCorner(clearBtn, 8)
+	clearBtn.Activated:Connect(function()
+		if editingSlot then
+			assignPocketSlot(editingSlot, "")
+		end
+	end)
+
+	for i = 1, 5 do
+		local btn = Instance.new("TextButton")
+		btn.Name = "PocketSlot" .. i
+		btn.Size = UDim2.new(0, 56, 0, 52)
+		btn.Position = UDim2.new(0, 8 + (i - 1) * 63, 0, 5)
+		btn.BackgroundColor3 = Color3.fromRGB(58, 56, 82)
+		btn.BorderSizePixel = 0
+		btn.Font = Enum.Font.SourceSansBold
+		btn.TextSize = 26
+		btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		btn.Text = ""
+		btn.ZIndex = 21
+		btn.Parent = pocketBar
+		addCorner(btn, 10)
+
+		local keyLbl = Instance.new("TextLabel")
+		keyLbl.Size = UDim2.new(0, 14, 0, 14)
+		keyLbl.Position = UDim2.new(0, 3, 0, 2)
+		keyLbl.BackgroundTransparency = 1
+		keyLbl.Font = Enum.Font.SourceSansBold
+		keyLbl.TextSize = 12
+		keyLbl.TextColor3 = Color3.fromRGB(215, 210, 235)
+		keyLbl.Text = tostring(i)
+		keyLbl.ZIndex = 22
+		keyLbl.Parent = btn
+
+		local cntLbl = Instance.new("TextLabel")
+		cntLbl.Size = UDim2.new(0, 22, 0, 16)
+		cntLbl.Position = UDim2.new(1, -24, 1, -18)
+		cntLbl.BackgroundColor3 = Color3.fromRGB(22, 22, 34)
+		cntLbl.BackgroundTransparency = 0.25
+		cntLbl.Font = Enum.Font.SourceSansBold
+		cntLbl.TextSize = 12
+		cntLbl.TextColor3 = Color3.fromRGB(255, 240, 150)
+		cntLbl.Text = "0"
+		cntLbl.ZIndex = 22
+		cntLbl.Parent = btn
+		addCorner(cntLbl, 6)
+
+		btn.Activated:Connect(function()
+			usePocketSlot(i)
+		end)
+		btn.MouseButton2Click:Connect(function()
+			editingSlot = i
+			pickerTitle.Text = "枠" .. i .. " にセット（タップで選択）"
+			pickerFrame.Visible = true
+		end)
+		slotButtons[i] = btn
+		slotCountLabels[i] = cntLbl
+	end
+
+	refreshPocketBar = function(counts)
+		if counts then
+			latestPocketCounts = counts
+			if type(counts.pocket) == "table" then
+				for i = 1, 5 do
+					pocketSlots[i] = counts.pocket[i] or ""
+				end
+			end
+		end
+		local bag = latestPocketCounts.bag or {}
+		for i = 1, 5 do
+			local kind = pocketSlots[i]
+			local btn = slotButtons[i]
+			local cnt = slotCountLabels[i]
+			if kind and kind ~= "" then
+				local n = bag[kind] or 0
+				btn.Text = iconByKind[kind] or "?"
+				btn.BackgroundColor3 = (n > 0 and colorByKind[kind]) or Color3.fromRGB(58, 56, 82)
+				btn.BackgroundTransparency = (n > 0) and 0.1 or 0.45
+				cnt.Text = tostring(n)
+				cnt.Visible = true
+			else
+				btn.Text = "+"
+				btn.BackgroundColor3 = Color3.fromRGB(50, 48, 70)
+				btn.BackgroundTransparency = 0.45
+				cnt.Visible = false
+			end
+		end
+	end
+	refreshPocketBar(nil)
+
+	local keyMap = {
+		[Enum.KeyCode.One] = 1,
+		[Enum.KeyCode.Two] = 2,
+		[Enum.KeyCode.Three] = 3,
+		[Enum.KeyCode.Four] = 4,
+		[Enum.KeyCode.Five] = 5,
+	}
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then return end
+		local idx = keyMap[input.KeyCode]
+		if idx and pocketBar.Visible then
+			usePocketSlot(idx)
+		end
+	end)
+end)()
+
+-- ===== v14_asset: 闘技場 HUD（合言葉案内＋初回2段階確認＋上端HPゲージ＋タップ攻撃＋演出） =====
+;(function() -- local上限対策: 専用の枠で実行する（中身は元のまま）
+	local TweenService = game:GetService("TweenService")
+	local UserInputService = game:GetService("UserInputService")
+	local arenaEventRemote = remotes:WaitForChild("ArenaEvent")
+	local arenaActionRemote = remotes:WaitForChild("ArenaAction")
+
+	-- 画面上端の体力ゲージ（左：自分 / 右：敵）
+	local arenaHud = Instance.new("Frame")
+	arenaHud.Name = "ArenaBattleHud"
+	arenaHud.AnchorPoint = Vector2.new(0.5, 0)
+	arenaHud.Position = UDim2.new(0.5, 0, 0, 12)
+	arenaHud.Size = UDim2.new(0.86, 0, 0, 44)
+	arenaHud.BackgroundTransparency = 1
+	arenaHud.Visible = false
+	arenaHud.ZIndex = 26
+	arenaHud.Parent = gui
+
+	local arenaHudConstraint = Instance.new("UISizeConstraint")
+	arenaHudConstraint.MaxSize = Vector2.new(760, 48)
+	arenaHudConstraint.MinSize = Vector2.new(300, 38)
+	arenaHudConstraint.Parent = arenaHud
+
+	local function makeHpBar(name, pos, size, fillColor, alignRight)
+		local bg = Instance.new("Frame")
+		bg.Name = name
+		bg.Position = pos
+		bg.Size = size
+		bg.BackgroundColor3 = Color3.fromRGB(28, 22, 38)
+		bg.BackgroundTransparency = 0.2
+		bg.BorderSizePixel = 0
+		bg.ZIndex = 26
+		bg.Parent = arenaHud
+		addCorner(bg, 10)
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.fromRGB(235, 220, 195)
+		stroke.Thickness = 1.5
+		stroke.Transparency = 0.35
+		stroke.Parent = bg
+
+		local fill = Instance.new("Frame")
+		fill.Name = "Fill"
+		fill.Size = UDim2.new(1, -6, 1, -6)
+		fill.Position = UDim2.new(0, 3, 0, 3)
+		fill.BackgroundColor3 = fillColor
+		fill.BorderSizePixel = 0
+		fill.ZIndex = 27
+		fill.Parent = bg
+		addCorner(fill, 7)
+
+		local label = Instance.new("TextLabel")
+		label.Name = "Label"
+		label.Size = UDim2.new(1, -16, 1, 0)
+		label.Position = UDim2.new(0, 8, 0, 0)
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.SourceSansBold
+		label.TextSize = 15
+		label.TextColor3 = Color3.fromRGB(255, 250, 240)
+		label.TextStrokeTransparency = 0.55
+		label.TextXAlignment = alignRight and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left
+		label.Text = ""
+		label.ZIndex = 28
+		label.Parent = bg
+
+		return bg, fill, label
+	end
+
+	local _, playerHpFill, playerHpLabel = makeHpBar(
+		"PlayerHpBar",
+		UDim2.new(0, 0, 0, 0),
+		UDim2.new(0.46, 0, 1, 0),
+		Color3.fromRGB(72, 200, 120),
+		false
+	)
+	local _, monsterHpFill, monsterHpLabel = makeHpBar(
+		"MonsterHpBar",
+		UDim2.new(0.54, 0, 0, 0),
+		UDim2.new(0.46, 0, 1, 0),
+		Color3.fromRGB(225, 78, 72),
+		true
+	)
+
+	-- 被弾時の赤いフラッシュ
+	local hurtFlash = Instance.new("Frame")
+	hurtFlash.Name = "ArenaHurtFlash"
+	hurtFlash.Size = UDim2.new(1, 0, 1, 0)
+	hurtFlash.BackgroundColor3 = Color3.fromRGB(220, 40, 40)
+	hurtFlash.BackgroundTransparency = 1
+	hurtFlash.BorderSizePixel = 0
+	hurtFlash.ZIndex = 36
+	hurtFlash.Active = false
+	hurtFlash.Parent = gui
+
+	-- カメラ揺れ演出
+	local shakeToken = 0
+	local function triggerCameraShake(intensity, duration)
+		shakeToken = shakeToken + 1
+		local myToken = shakeToken
+		local cam = workspace.CurrentCamera
+		if not cam then return end
+		local startAt = os.clock()
+		local dur = duration or 0.28
+		task.spawn(function()
+			while shakeToken == myToken do
+				local elapsed = os.clock() - startAt
+				if elapsed >= dur then break end
+				local decay = 1 - (elapsed / dur)
+				local mag = (intensity or 1.0) * decay
+				local ox = (math.random() * 2 - 1) * mag * 0.9
+				local oy = (math.random() * 2 - 1) * mag * 0.9
+				local rot = (math.random() * 2 - 1) * mag * 0.035
+				cam.CFrame = cam.CFrame * CFrame.new(ox, oy, 0) * CFrame.Angles(0, 0, rot)
+				task.wait(0.025)
+			end
+		end)
+	end
+
+	local function flashMonsterHit(partKind)
+		task.spawn(function()
+			local world = workspace:FindFirstChild("MojiGame")
+			local arenaFolder = world and world:FindFirstChild("MojiArena")
+			if not arenaFolder then return end
+			local targetModel = nil
+			for _, ch in ipairs(arenaFolder:GetChildren()) do
+				if ch:IsA("Model") and string.sub(ch.Name, 1, 11) == "ArenaGuard_" then
+					targetModel = ch
+					break
+				end
+			end
+			if not targetModel then return end
+			local hl = targetModel:FindFirstChild("HitFlashHighlight")
+			if not hl then
+				hl = Instance.new("Highlight")
+				hl.Name = "HitFlashHighlight"
+				hl.Parent = targetModel
+			end
+			hl.FillColor = (partKind == "weak")
+				and Color3.fromRGB(255, 235, 95)
+				or (partKind == "armor" and Color3.fromRGB(160, 185, 220) or Color3.fromRGB(255, 110, 95))
+			hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+			hl.FillTransparency = 0.25
+			hl.OutlineTransparency = 0.0
+			TweenService:Create(hl, TweenInfo.new(0.18, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				FillTransparency = 1,
+				OutlineTransparency = 1,
+			}):Play()
+		end)
+	end
+
+	local function playUiConfetti()
+		local colors = {
+			Color3.fromRGB(255, 95, 110),
+			Color3.fromRGB(255, 215, 75),
+			Color3.fromRGB(90, 220, 150),
+			Color3.fromRGB(95, 185, 255),
+			Color3.fromRGB(215, 125, 255),
+		}
+		for i = 1, 48 do
+			task.spawn(function()
+				task.wait(math.random() * 1.4)
+				local p = Instance.new("Frame")
+				p.Name = "VictoryConfetti"
+				p.Size = UDim2.new(0, math.random(7, 13), 0, math.random(10, 18))
+				local sx = math.random()
+				p.Position = UDim2.new(sx, 0, -0.05, 0)
+				p.Rotation = math.random(0, 360)
+				p.BackgroundColor3 = colors[math.random(1, #colors)]
+				p.BorderSizePixel = 0
+				p.ZIndex = 45
+				p.Parent = gui
+				local dur = 2.4 + math.random() * 1.6
+				local drift = (math.random() * 2 - 1) * 0.14
+				local tw = TweenService:Create(p, TweenInfo.new(dur, Enum.EasingStyle.Sine, Enum.EasingDirection.In), {
+					Position = UDim2.new(math.clamp(sx + drift, 0, 1), 0, 1.08, 0),
+					Rotation = p.Rotation + math.random(180, 540),
+					BackgroundTransparency = 0.25,
+				})
+				tw:Play()
+				tw.Completed:Wait()
+				p:Destroy()
+			end)
+		end
+	end
+
+	-- タップ・クリックだけで攻撃（攻撃ボタンは廃止）
+	local lastClientAtk = 0
+	local function performTapAttack(screenPos)
+		if player:GetAttribute("InArena") ~= true then return end
+		local now = os.clock()
+		if now - lastClientAtk < 0.18 then return end
+		lastClientAtk = now
+
+		local partKind = "body"
+		local cam = workspace.CurrentCamera
+		if cam and screenPos then
+			local world = workspace:FindFirstChild("MojiGame")
+			local arenaFolder = world and world:FindFirstChild("MojiArena")
+			local guardModel = nil
+			if arenaFolder then
+				for _, ch in ipairs(arenaFolder:GetChildren()) do
+					if ch:IsA("Model") and string.sub(ch.Name, 1, 11) == "ArenaGuard_" then
+						guardModel = ch
+						break
+					end
+				end
+			end
+			if guardModel then
+				local ray = cam:ScreenPointToRay(screenPos.X, screenPos.Y)
+				local params = RaycastParams.new()
+				params.FilterType = Enum.RaycastFilterType.Include
+				params.FilterDescendantsInstances = { guardModel }
+				local hit = workspace:Raycast(ray.Origin, ray.Direction * 120, params)
+				if hit and hit.Instance then
+					local n = hit.Instance.Name
+					if n == "Body" then
+						partKind = "body"
+					elseif n == "ReachArmL" or n == "ReachArmR" or n == "ReachPawL" or n == "ReachPawR" then
+						partKind = "armor"
+					else
+						partKind = "weak"
+					end
+				end
+			end
+		end
+
+		task.spawn(function()
+			local ok, res = pcall(function()
+				return arenaActionRemote:InvokeServer("attack", partKind)
+			end)
+			if ok and res and res.message and res.success == false then
+				showAnnounce(res.message)
+			end
+		end)
+	end
+
+	UserInputService.InputBegan:Connect(function(input, gameProcessed)
+		if gameProcessed then return end
+		if player:GetAttribute("InArena") ~= true then return end
+		if input.UserInputType == Enum.UserInputType.MouseButton1
+			or input.UserInputType == Enum.UserInputType.Touch then
+			performTapAttack(Vector2.new(input.Position.X, input.Position.Y))
+		end
+	end)
+
+	-- ジャンプ＆挑発エモート検知（守り手の目の前でジャンプ3回 or エモートで挑発）
+	local function bindCharacterArenaHooks(char)
+		local hum = char:WaitForChild("Humanoid", 5)
+		if not hum then return end
+		hum.StateChanged:Connect(function(_, newState)
+			if newState == Enum.HumanoidStateType.Jumping and player:GetAttribute("InArena") == true then
+				task.spawn(function()
+					pcall(function()
+						arenaActionRemote:InvokeServer("jump")
+					end)
+				end)
+			end
+		end)
+		local animator = hum:FindFirstChildOfClass("Animator") or hum:WaitForChild("Animator", 5)
+		if animator then
+			animator.AnimationPlayed:Connect(function(track)
+				if player:GetAttribute("InArena") ~= true then return end
+				local name = string.lower(track and track.Name or "")
+				if string.find(name, "emote") or string.find(name, "wave") or string.find(name, "dance")
+					or string.find(name, "cheer") or string.find(name, "laugh") or string.find(name, "point")
+					or string.find(name, "taunt") then
+					task.spawn(function()
+						pcall(function()
+							arenaActionRemote:InvokeServer("taunt")
+						end)
+					end)
+				end
+			end)
+		end
+	end
+	if player.Character then
+		task.spawn(bindCharacterArenaHooks, player.Character)
+	end
+	player.CharacterAdded:Connect(function(char)
+		arenaHud.Visible = false
+		task.spawn(bindCharacterArenaHooks, char)
+	end)
+	player.Chatted:Connect(function(msg)
+		if player:GetAttribute("InArena") ~= true then return end
+		if type(msg) == "string" and string.sub(msg, 1, 3) == "/e " then
+			task.spawn(function()
+				pcall(function()
+					arenaActionRemote:InvokeServer("taunt")
+				end)
+			end)
+		end
+	end)
+
+	local function resetArenaClientHud()
+		arenaHud.Visible = false
+	end
+	player:GetAttributeChangedSignal("InArena"):Connect(function()
+		if player:GetAttribute("InArena") ~= true then
+			resetArenaClientHud()
+		end
+	end)
+
+	-- 闘技場ゲート前の石碑UI（テキスト直接入力なし：文字を集めて言葉を作る方式）
+	local riddleFrame = Instance.new("Frame")
+	riddleFrame.Name = "ArenaRiddleFrame"
+	riddleFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	riddleFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	riddleFrame.Size = UDim2.new(0, 360, 0, 232)
+	riddleFrame.BackgroundColor3 = Color3.fromRGB(36, 30, 54)
+	riddleFrame.Visible = false
+	riddleFrame.ZIndex = 32
+	riddleFrame.Parent = gui
+	addCorner(riddleFrame, 14)
+
+	local riddleText = Instance.new("TextLabel")
+	riddleText.Size = UDim2.new(1, -24, 0, 88)
+	riddleText.Position = UDim2.new(0, 12, 0, 10)
+	riddleText.BackgroundTransparency = 1
+	riddleText.Font = Enum.Font.SourceSansBold
+	riddleText.TextSize = 17
+	riddleText.TextWrapped = true
+	riddleText.TextColor3 = Color3.fromRGB(255, 240, 180)
+	riddleText.Text = "『闘技場の石碑に刻まれた謎』"
+	riddleText.ZIndex = 33
+	riddleText.Parent = riddleFrame
+
+	local riddleGuide = Instance.new("TextLabel")
+	riddleGuide.Size = UDim2.new(1, -24, 0, 34)
+	riddleGuide.Position = UDim2.new(0, 12, 0, 98)
+	riddleGuide.BackgroundColor3 = Color3.fromRGB(52, 44, 78)
+	riddleGuide.BackgroundTransparency = 0.25
+	riddleGuide.Font = Enum.Font.SourceSansBold
+	riddleGuide.TextSize = 14
+	riddleGuide.TextWrapped = true
+	riddleGuide.TextColor3 = Color3.fromRGB(220, 210, 255)
+	riddleGuide.Text = "文字を集めて言葉を作ると、ゲートが開くよ"
+	riddleGuide.ZIndex = 33
+	riddleGuide.Parent = riddleFrame
+	addCorner(riddleGuide, 8)
+
+	local buyHintBtn = makeButton(riddleFrame, UDim2.new(1, -24, 0, 36),
+		UDim2.new(0, 12, 0, 140), "💡 追加ヒントを買う", Color3.fromRGB(215, 165, 55))
+	buyHintBtn.ZIndex = 33
+	local checkWordBtn = makeButton(riddleFrame, UDim2.new(0, 156, 0, 38),
+		UDim2.new(0, 16, 1, -46), "✨ 言葉をたしかめる", Color3.fromRGB(150, 100, 220))
+	checkWordBtn.ZIndex = 33
+	local closeRiddleBtn = makeButton(riddleFrame, UDim2.new(0, 120, 0, 38),
+		UDim2.new(1, -136, 1, -46), "閉じる", Color3.fromRGB(110, 105, 130))
+	closeRiddleBtn.ZIndex = 33
+
+	local function refreshRiddleUi(data)
+		if not data then return end
+		local hint = data.hint or "…"
+		local lv = data.hintLevel or 0
+		local maxLv = data.maxHintLevel or 3
+		riddleText.Text = "『闘技場の合言葉』（ヒントLv" .. lv .. "/" .. maxLv .. "）\n" .. hint
+		if data.nextPrice then
+			buyHintBtn.Visible = true
+			buyHintBtn.Text = "💡 追加ヒントを買う（" .. tostring(data.nextPrice) .. "円）"
+		else
+			buyHintBtn.Visible = false
+		end
+	end
+
+	buyHintBtn.Activated:Connect(function()
+		local ok, res = pcall(function()
+			return arenaActionRemote:InvokeServer("buy_hint")
+		end)
+		if ok and res then
+			refreshRiddleUi(res)
+			if res.message then
+				showAnnounce(res.message)
+			end
+		end
+	end)
+	checkWordBtn.Activated:Connect(function()
+		local ok, res = pcall(function()
+			return arenaActionRemote:InvokeServer("check_unlock")
+		end)
+		if ok and res and res.success then
+			riddleFrame.Visible = false
+		else
+			showAnnounce("まだ合言葉の言葉ができていないみたい……文字を集めて作ろう！")
+		end
+	end)
+	closeRiddleBtn.Activated:Connect(function()
+		riddleFrame.Visible = false
+	end)
+
+	-- 初回入場時の2段階確認演出（はい / いいえ を選ぶまで操作ロック）
+	local controlsModule = nil
+	local function setClientControlsEnabled(enabled)
+		pcall(function()
+			if not controlsModule then
+				local ps = player:WaitForChild("PlayerScripts", 3)
+				local pm = ps and ps:FindFirstChild("PlayerModule")
+				if pm then
+					controlsModule = require(pm):GetControls()
+				end
+			end
+			if controlsModule then
+				if enabled then
+					controlsModule:Enable()
+				else
+					controlsModule:Disable()
+				end
+			end
+		end)
+	end
+
+	local confirmOverlay = Instance.new("Frame")
+	confirmOverlay.Name = "ArenaFirstConfirm"
+	confirmOverlay.AnchorPoint = Vector2.new(0.5, 0.5)
+	confirmOverlay.Position = UDim2.new(0.5, 0, 0.48, 0)
+	confirmOverlay.Size = UDim2.new(0, 400, 0, 168)
+	confirmOverlay.BackgroundColor3 = Color3.fromRGB(24, 14, 38)
+	confirmOverlay.BackgroundTransparency = 1
+	confirmOverlay.Visible = false
+	confirmOverlay.ZIndex = 40
+	confirmOverlay.Parent = gui
+	addCorner(confirmOverlay, 16)
+	local confirmStroke = Instance.new("UIStroke")
+	confirmStroke.Color = Color3.fromRGB(255, 195, 110)
+	confirmStroke.Thickness = 2
+	confirmStroke.Transparency = 1
+	confirmStroke.Parent = confirmOverlay
+	local confirmLabel = Instance.new("TextLabel")
+	confirmLabel.Size = UDim2.new(1, -32, 0, 78)
+	confirmLabel.Position = UDim2.new(0, 16, 0, 18)
+	confirmLabel.BackgroundTransparency = 1
+	confirmLabel.Font = Enum.Font.SourceSansBold
+	confirmLabel.TextSize = 21
+	confirmLabel.TextWrapped = true
+	confirmLabel.TextColor3 = Color3.fromRGB(255, 240, 195)
+	confirmLabel.TextTransparency = 1
+	confirmLabel.Text = ""
+	confirmLabel.ZIndex = 41
+	confirmLabel.Parent = confirmOverlay
+	local yesBtn = makeButton(confirmOverlay, UDim2.new(0, 130, 0, 44),
+		UDim2.new(0, 52, 1, -58), "はい", Color3.fromRGB(205, 75, 75))
+	yesBtn.Visible = false
+	yesBtn.ZIndex = 41
+	local noBtn = makeButton(confirmOverlay, UDim2.new(0, 130, 0, 44),
+		UDim2.new(1, -182, 1, -58), "いいえ", Color3.fromRGB(95, 92, 120))
+	noBtn.Visible = false
+	noBtn.ZIndex = 41
+
+	local confirmToken = 0
+	local function runFirstConfirmSequence()
+		confirmToken = confirmToken + 1
+		local myToken = confirmToken
+		setClientControlsEnabled(false)
+		yesBtn.Visible = false
+		noBtn.Visible = false
+		confirmLabel.Text = "この門は、勝者か敗者を生むまで閉ざされる"
+		confirmOverlay.Visible = true
+		confirmOverlay.BackgroundTransparency = 1
+		confirmStroke.Transparency = 1
+		confirmLabel.TextTransparency = 1
+		TweenService:Create(confirmOverlay, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			BackgroundTransparency = 0.1,
+		}):Play()
+		TweenService:Create(confirmStroke, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			Transparency = 0.15,
+		}):Play()
+		TweenService:Create(confirmLabel, TweenInfo.new(0.45, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+			TextTransparency = 0,
+		}):Play()
+
+		task.delay(2.0, function()
+			if confirmToken ~= myToken then return end
+			local fadeOut = TweenService:Create(confirmLabel, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.In), {
+				TextTransparency = 1,
+			})
+			fadeOut:Play()
+			fadeOut.Completed:Connect(function()
+				if confirmToken ~= myToken then return end
+				task.wait(0.5)
+				if confirmToken ~= myToken then return end
+				confirmLabel.Text = "それでも、この先へ進むか？"
+				TweenService:Create(confirmLabel, TweenInfo.new(0.4, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					TextTransparency = 0,
+				}):Play()
+				yesBtn.Visible = true
+				noBtn.Visible = true
+			end)
+		end)
+	end
+
+	local function closeConfirmAndRespond(accepted)
+		confirmToken = confirmToken + 1
+		confirmOverlay.Visible = false
+		yesBtn.Visible = false
+		noBtn.Visible = false
+		setClientControlsEnabled(true)
+		pcall(function()
+			arenaActionRemote:InvokeServer("confirm_enter", accepted)
+		end)
+	end
+	yesBtn.Activated:Connect(function()
+		closeConfirmAndRespond(true)
+	end)
+	noBtn.Activated:Connect(function()
+		closeConfirmAndRespond(false)
+	end)
+
+	arenaEventRemote.OnClientEvent:Connect(function(kind, data)
+		if kind == "riddle" then
+			refreshRiddleUi(data)
+			riddleFrame.Visible = true
+		elseif kind == "confirm_first" then
+			runFirstConfirmSequence()
+		elseif kind == "hit_monster" and data then
+			flashMonsterHit(data.partKind)
+			triggerCameraShake(data.partKind == "weak" and 0.45 or 0.22, 0.12)
+		elseif kind == "player_hurt" and data then
+			triggerCameraShake(data.intensity or 1.15, data.wallCrash and 0.42 or 0.28)
+			hurtFlash.BackgroundTransparency = data.wallCrash and 0.55 or 0.72
+			TweenService:Create(hurtFlash, TweenInfo.new(0.32, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+				BackgroundTransparency = 1,
+			}):Play()
+		elseif kind == "dragon_victory" then
+			playUiConfetti()
+			if playSfx then
+				playSfx("fanfare")
+				playSfx("applause")
+			end
+		elseif kind == "state" and data then
+			local active = data.active == true
+			arenaHud.Visible = active
+			if active then
+				local php = math.max(0, data.playerHp or 100)
+				local pmax = math.max(1, data.playerMaxHp or 100)
+				local mhp = math.max(0, data.monsterHp or 0)
+				local mmax = math.max(1, data.monsterMaxHp or 100)
+				local mname = data.monsterName or "守り手"
+				local stage = data.stage or 1
+				local maxStage = data.maxStage or 8
+				local pRatio = math.clamp(php / pmax, 0, 1)
+				local mRatio = math.clamp(mhp / mmax, 0, 1)
+				TweenService:Create(playerHpFill, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Size = UDim2.new(pRatio, -6 * (pRatio > 0 and 1 or 0), 1, -6),
+				}):Play()
+				TweenService:Create(monsterHpFill, TweenInfo.new(0.16, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {
+					Size = UDim2.new(mRatio, -6 * (mRatio > 0 and 1 or 0), 1, -6),
+				}):Play()
+				playerHpLabel.Text = "❤️ " .. php .. "/" .. pmax
+				monsterHpLabel.Text = "[" .. stage .. "/" .. maxStage .. "] " .. mname .. " " .. mhp .. "/" .. mmax
+			end
+		end
+	end)
+
+	-- v14_asset: 石碑にピッタリくっついて約2秒止まると「しらべる」が出る（ゲート出現後は出さない）
+	task.spawn(function()
+		local world = workspace:WaitForChild("MojiGame")
+		local arenaFolder = world:WaitForChild("MojiArena")
+		local stone = arenaFolder:WaitForChild("ArenaRiddleStone")
+		local prompt = stone:WaitForChild("ProximityPrompt")
+		prompt.Enabled = false
+		local dwell = 0
+		local lastTick = os.clock()
+		while true do
+			task.wait(0.15)
+			local now = os.clock()
+			local dt = math.clamp(now - lastTick, 0, 0.5)
+			lastTick = now
+			if stone:GetAttribute("GateRevealed") == true then
+				dwell = 0
+				prompt.Enabled = false
+			else
+				local char = player.Character
+				local root = char and char:FindFirstChild("HumanoidRootPart")
+				if root and stone and stone.Parent then
+					local dx = root.Position.X - stone.Position.X
+					local dz = root.Position.Z - stone.Position.Z
+					local dist = math.sqrt(dx * dx + dz * dz)
+					if dist <= 6.2 then
+						dwell = dwell + dt
+						if dwell >= 2.0 then
+							prompt.Enabled = true
+						end
+					else
+						dwell = 0
+						prompt.Enabled = false
+					end
+				else
+					dwell = 0
+					prompt.Enabled = false
+				end
+			end
+		end
+	end)
+end)()
