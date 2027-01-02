@@ -142,8 +142,22 @@ def main():
                     item = copy.deepcopy(child)
                     clean(item, dropped)
                     lighting.append(item)
-    count = renumber(assets + lighting)
-    for top in assets + lighting:  # 空白だけのテキストを落として軽くする
+    # v16: アセット素材（木・岩・滝などのテンプレート）が
+    # ServerStorage 直下に置かれるようになった。落とすと自動配置の
+    # 素材が消えるので、ServerStorage の中身も断片として取り込む。
+    server_storage = []
+    for service in root:
+        if service.get("class") == "ServerStorage":
+            for child in service:
+                if child.tag != "Item":
+                    continue
+                if child.get("class") in DROP_CLASSES:
+                    continue
+                item = copy.deepcopy(child)
+                clean(item, dropped)
+                server_storage.append(item)
+    count = renumber(assets + lighting + server_storage)
+    for top in assets + lighting + server_storage:  # 空白だけのテキストを落として軽くする
         for el in top.iter():
             if el.text and el.text.strip() == "":
                 el.text = None
@@ -153,14 +167,22 @@ def main():
         ET.tostring(a, encoding="unicode") + "\n" for a in assets)
     lighting_xml = "".join(
         ET.tostring(a, encoding="unicode") + "\n" for a in lighting)
+    server_storage_xml = "".join(
+        ET.tostring(a, encoding="unicode") + "\n" for a in server_storage)
     assert "Script" not in assets_xml.replace("ImportedAssets", "")
+    assert "Script" not in server_storage_xml.replace("ImportedAssets", "")
     (HERE / "assets_fragment.xml").write_text(assets_xml, encoding="utf-8")
     (HERE / "lighting_fragment.xml").write_text(lighting_xml, encoding="utf-8")
+    (HERE / "server_storage_fragment.xml").write_text(
+        server_storage_xml, encoding="utf-8")
     print(f"assets: {[item_name(a) for a in assets]}")
     print(f"lighting: {[item_name(a) for a in lighting]}")
+    print(f"server_storage: {len(server_storage)} top items")
     print(f"items: {count}, dropped: {dropped}")
     print(f"assets_fragment.xml: {len(assets_xml.encode())} bytes")
     print(f"lighting_fragment.xml: {len(lighting_xml.encode())} bytes")
+    print(f"server_storage_fragment.xml: "
+          f"{len(server_storage_xml.encode())} bytes")
 
 
 if __name__ == "__main__":
