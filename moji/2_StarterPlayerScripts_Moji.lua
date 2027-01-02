@@ -403,7 +403,7 @@ local BENCH_AREA_NAMES = { "全部", "ひらがな", "1年生", "2年生", "3年
 local benchTab = 0 -- 0=全部、1〜8=エリア
 local benchTabButtons = {}
 local lastBenchState = nil
-local renderBench -- 後で定義
+local renderBench, refreshBench -- 後で定義（石板ボタンからrefreshBenchを呼ぶ）
 local benchTabRow = Instance.new("Frame")
 benchTabRow.Size = UDim2.new(1, -24, 0, 30)
 benchTabRow.Position = UDim2.new(0, 12, 0, 8)
@@ -819,7 +819,7 @@ function renderBench(state, keepSelection)
 	refreshSelection()
 end
 
-local function refreshBench()
+refreshBench = function()
 	local ok, state = pcall(function()
 		return getBaseStateRemote:InvokeServer()
 	end)

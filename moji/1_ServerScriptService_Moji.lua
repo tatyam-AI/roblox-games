@@ -1077,6 +1077,48 @@ local ZONES = {
 	},
 }
 
+-- プレイヤーの状態（COREブロックの関数からも参照するので先に宣言する。
+-- 宣言より前に参照すると存在しないグローバルを見てエラーになる。
+-- 2027-01-02: 辞書データ取得・漢字生成・倉庫操作がこれで落ちていた）
+local playerState = {} -- [player] = { training, shoe, machine, expand, discovered... }
+local bases = {}
+local playerBase = {}
+
+-- 倉庫アイテムをセーブ可能な形に整える。Color3はDataStoreに直接
+-- 保存できない（倉庫に1個でもあるとセーブ全体が失敗していた）ので、
+-- 色はRGBの数値3つで持つ。旧形式（color=Color3）もここで変換する。
+function V12.normalizeWarehouseItem(item)
+	if type(item) ~= "table" or type(item.char) ~= "string" then
+		return nil
+	end
+	local r = tonumber(item.r)
+	local g = tonumber(item.g)
+	local b = tonumber(item.b)
+	if (not r or not g or not b) and typeof(item.color) == "Color3" then
+		r = math.floor(item.color.R * 255 + 0.5)
+		g = math.floor(item.color.G * 255 + 0.5)
+		b = math.floor(item.color.B * 255 + 0.5)
+	end
+	return {
+		char = item.char, reading = item.reading or "",
+		baseIncome = tonumber(item.baseIncome) or tonumber(item.income) or 0,
+		income = tonumber(item.income) or 0,
+		sizeTier = tonumber(item.sizeTier) or 1,
+		sizeName = item.sizeName or "ふつう",
+		zoneIndex = tonumber(item.zoneIndex) or 1,
+		zoneName = item.zoneName,
+		r = math.clamp(math.floor(r or 255), 0, 255),
+		g = math.clamp(math.floor(g or 255), 0, 255),
+		b = math.clamp(math.floor(b or 255), 0, 255),
+		glow = item.glow == true,
+		gold = item.gold == true,
+		gilded = item.gilded == true,
+		wordKind = tonumber(item.wordKind) or 0,
+		materials = type(item.materials) == "table" and item.materials or nil,
+		synthesized = item.synthesized == true,
+	}
+end
+
 -- ===== コアシステム刷新（v16: ひらがな生成・辞書・買取・倉庫・増築リセット・経済調整）=====
 do
 	local CORE = V12.CORE
@@ -1193,7 +1235,8 @@ do
 		if zIdx <= 1 then return true end
 		local state = playerState[player]
 		if not state then return false end
-		if state.visitedZones and state.visitedZones[zIdx] then
+		if state.visitedZones and (state.visitedZones[zIdx]
+			or state.visitedZones[tostring(zIdx)]) then
 			return true
 		end
 		for _, g in ipairs(CORE._GATES or {}) do
@@ -3119,10 +3162,7 @@ local REM12 = {
 	warehouseAction = makeRemote("RemoteFunction", "WarehouseAction"),
 }
 local savePlayer -- 後で定義（石板の保存に使う）
--- ===== プレイヤーの状態 =====
-local playerState = {} -- [player] = { training, shoe, machine, expand, discovered... }
-local bases = {}
-local playerBase = {}
+-- playerState / bases / playerBase はCOREブロックの前で宣言済み
 
 -- 実物に近づいているか（サーバー側で位置を確認する。
 -- クライアントの申告では得できない）
@@ -7566,7 +7606,8 @@ local function gateUnlocked(player, gate)
 	if not state then
 		return false
 	end
-	if state.visitedZones and state.visitedZones[gate.index + 1] == true then
+	if state.visitedZones and (state.visitedZones[gate.index + 1] == true
+		or state.visitedZones[tostring(gate.index + 1)] == true) then
 		return true
 	end
 	local password = gatePassword(player, gate)
@@ -11367,15 +11408,24 @@ REM12.warehouseAction.OnServerInvoke = function(player, action, index, secondInd
 	state.warehouse = state.warehouse or {}
 	local cap = V12.CORE.warehouseCap(state)
 	local function packPet(pet)
+		-- 色はColor3のまま入れない（セーブ全体が失敗する）。
+		-- RGB数値で持ち、熟語の金印（gold）も落とさない。
+		local color = pet.color or Color3.fromRGB(255, 255, 255)
 		return {
 			char = pet.char, reading = pet.reading,
 			baseIncome = pet.baseIncome or pet.income,
 			income = pet.income or 0, sizeTier = pet.sizeTier or 1,
 			sizeName = pet.sizeName or "ふつう",
 			zoneIndex = pet.zoneIndex or 1,
-			color = pet.color, glow = pet.glow,
-			gilded = pet.gilded == true, wordKind = pet.wordKind,
-			materials = pet.materials, synthesized = pet.synthesized,
+			zoneName = pet.zoneName,
+			r = math.floor(color.R * 255 + 0.5),
+			g = math.floor(color.G * 255 + 0.5),
+			b = math.floor(color.B * 255 + 0.5),
+			glow = pet.glow == true,
+			gold = pet.gold == true,
+			gilded = pet.gilded == true, wordKind = pet.wordKind or 0,
+			materials = pet.materials,
+			synthesized = pet.synthesized == true,
 		}
 	end
 	local function restorePet(targetSlot, item)
@@ -11384,7 +11434,11 @@ REM12.warehouseAction.OnServerInvoke = function(player, action, index, secondInd
 				base, targetSlot,
 				item.char, item.reading or "",
 				item.baseIncome or item.income or 0,
-				item.color or rollCharColor(),
+				(typeof(item.color) == "Color3" and item.color)
+					or Color3.fromRGB(
+						math.clamp(math.floor(tonumber(item.r) or 255), 0, 255),
+						math.clamp(math.floor(tonumber(item.g) or 255), 0, 255),
+						math.clamp(math.floor(tonumber(item.b) or 255), 0, 255)),
 				item.glow == true,
 				item.sizeTier or 1
 			)
@@ -11394,6 +11448,8 @@ REM12.warehouseAction.OnServerInvoke = function(player, action, index, secondInd
 			return nil
 		end
 		pet.zoneIndex = item.zoneIndex or 1
+		pet.zoneName = item.zoneName
+		pet.gold = item.gold == true
 		pet.gilded = item.gilded == true
 		pet.wordKind = item.wordKind
 		pet.materials = item.materials
@@ -13638,7 +13694,17 @@ local function serializePlayer(player)
 		equippedAccessory = state.equippedAccessory,
 		wrenchUses = wrenchList,
 		-- v16: 倉庫・買取・辞書・ひらがな偏り補正（既存DataStoreキーは維持）
-		warehouse = state.warehouse or {},
+		-- 倉庫はColor3等を含まない形に整えてから保存する
+		warehouse = (function()
+			local list = {}
+			for _, item in ipairs(state.warehouse or {}) do
+				local normalized = V12.normalizeWarehouseItem(item)
+				if normalized then
+					table.insert(list, normalized)
+				end
+			end
+			return list
+		end)(),
 		purchasedKanji = state.purchasedKanji or {},
 		createdKanji = state.createdKanji or {},
 		visitedZones = state.visitedZones or { [1] = true },
@@ -13845,11 +13911,34 @@ local function applySaveData(player, data)
 		state.hintGate = hintGateIndex
 	end
 	-- v16: 倉庫・買取・辞書・ひらがな偏り補正（旧セーブにも安全に対応）
-	state.warehouse = type(data.warehouse) == "table" and data.warehouse or {}
+	state.warehouse = {}
+	if type(data.warehouse) == "table" then
+		for _, item in ipairs(data.warehouse) do
+			local normalized = V12.normalizeWarehouseItem(item)
+			if normalized then
+				table.insert(state.warehouse, normalized)
+			end
+		end
+	end
 	state.purchasedKanji = type(data.purchasedKanji) == "table" and data.purchasedKanji or {}
 	state.createdKanji = type(data.createdKanji) == "table" and data.createdKanji or {}
-	state.visitedZones = type(data.visitedZones) == "table" and data.visitedZones or { [1] = true }
-	state.unvisitedSeenZones = type(data.unvisitedSeenZones) == "table" and data.unvisitedSeenZones or {}
+	-- エリア番号キーはセーブ往復で文字列になるので数値に戻す
+	-- （戻さないと再入場で小1ゲート等が閉じ直す）
+	local function zoneKeyTable(saved)
+		local result = {}
+		if type(saved) == "table" then
+			for key, value in pairs(saved) do
+				local zoneIndex = tonumber(key)
+				if zoneIndex and value == true then
+					result[zoneIndex] = true
+				end
+			end
+		end
+		return result
+	end
+	state.visitedZones = zoneKeyTable(data.visitedZones)
+	state.visitedZones[1] = true
+	state.unvisitedSeenZones = zoneKeyTable(data.unvisitedSeenZones)
 	state.hiraganaSeen = type(data.hiraganaSeen) == "table" and data.hiraganaSeen or {}
 	state.hiraganaTotal = type(data.hiraganaTotal) == "number" and data.hiraganaTotal or 0
 	state.prevBuyoutCount = type(data.prevBuyoutCount) == "number" and data.prevBuyoutCount or 0
@@ -14331,8 +14420,28 @@ local function clearPlayerState(player)
 	state.headlightAngle = 0
 	state.warehouse = {}
 	state.purchasedKanji = {}
+	state.createdKanji = {}
 	state.visitedZones = { [1] = true }
+	state.unvisitedSeenZones = {}
+	state.hiraganaSeen = {}
+	state.hiraganaTotal = 0
+	state.prevBuyoutCount = 0
+	state.expansionCount = 0
 	state.hiraStealCount = 0
+	state.pocket = nil
+	state.batSlowUntil = nil
+	state.climbing = false
+	state.discoveryDepth = 0
+	state.pendingDesc = nil
+	state.fireworkCooldownUntil = nil
+	state.fluteCooldownUntil = nil
+	state.luckUntil = nil
+	state.monitorRefreshAt = nil
+	state.popupAcc = 0
+	state.onTreadmill = false
+	state.runTrack = nil
+	state.runCharacter = nil
+	V12.CORE.lastDictReady[player] = nil
 	state.bagItems = {}
 	state.accessories = {}
 	state.equippedAccessory = nil
@@ -14583,6 +14692,10 @@ Players.PlayerAdded:Connect(function(player)
 		accessories = {}, equippedAccessory = nil, wrenches = {},
 		headlight = false, headlightRange = 0, headlightAngle = 0,
 		bagItems = {}, saveSlot = 1,
+		warehouse = {}, purchasedKanji = {}, createdKanji = {},
+		visitedZones = { [1] = true }, unvisitedSeenZones = {},
+		hiraganaSeen = {}, hiraganaTotal = 0,
+		prevBuyoutCount = 0, expansionCount = 0, hiraStealCount = 0,
 		onTreadmill = false, inRiver = false, popupAcc = 0, prevX = nil,
 		runTrack = nil, runCharacter = nil, dataLoaded = false,
 	}
