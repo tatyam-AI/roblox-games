@@ -122,10 +122,11 @@ def main():
             local_vars += len(m.group(1).split(","))
     print(f"server top-level locals: {local_vars}")
     # 宣言数と実際のレジスタ数は一致しない（使われなくなったlocalは
-    # 再利用される）。2026-12-31版は宣言201個でluau-compile通過を確認済み。
-    # 画面側は上限に当たったため、ポケット/闘技場HUDのブロックを
-    # 関数化して回避した。次にlocalを足すときはluau-compileで再確認すること。
-    assert local_vars <= 201, f"too many locals: {local_vars}"
+    # 再利用される）。2027-01-02最新v16は宣言202個でluau-compile通過を
+    # 確認済み。画面側は上限に当たったため、辞書・倉庫/消耗品/呼ぶ文字/
+    # 全体マップ/ポケット/闘技場HUDのブロックを関数化して回避した。
+    # 次にlocalを足すときはluau-compileで再確認すること。
+    assert local_vars <= 202, f"too many locals: {local_vars}"
     # 達也がStudioで置いた無料アセット（Shop・小屋・木など）。
     # extract_assets.py が最新 .rbxlx から抽出したXML断片をWorkspaceに入れる。
     # スクリプト類は含まれていない。

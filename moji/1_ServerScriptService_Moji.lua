@@ -496,9 +496,9 @@ local V12 = {
 		AREA_KANJI_LIST = {},
 		ZONE_HIRA_POOL = {},
 		BUYOUT_BASE_BY_ZONE = {
-			[1] = 100, [2] = 1000, [3] = 5000, [4] = 25000,
-			[5] = 120000, [6] = 600000, [7] = 3500000, [8] = 20000000,
-			[9] = 500000, [10] = 5000000, [11] = 1000000,
+			[1] = 1e6, [2] = 5e6, [3] = 2e7, [4] = 1e9,
+			[5] = 1e11, [6] = 1e13, [7] = 1e16, [8] = 1e18,
+			[9] = 1e14, [10] = 1e17, [11] = 1e15,
 		},
 		lastDictReady = {},
 	},
@@ -1077,48 +1077,6 @@ local ZONES = {
 	},
 }
 
--- プレイヤーの状態（COREブロックの関数からも参照するので先に宣言する。
--- 宣言より前に参照すると存在しないグローバルを見てエラーになる。
--- 2027-01-02: 辞書データ取得・漢字生成・倉庫操作がこれで落ちていた）
-local playerState = {} -- [player] = { training, shoe, machine, expand, discovered... }
-local bases = {}
-local playerBase = {}
-
--- 倉庫アイテムをセーブ可能な形に整える。Color3はDataStoreに直接
--- 保存できない（倉庫に1個でもあるとセーブ全体が失敗していた）ので、
--- 色はRGBの数値3つで持つ。旧形式（color=Color3）もここで変換する。
-function V12.normalizeWarehouseItem(item)
-	if type(item) ~= "table" or type(item.char) ~= "string" then
-		return nil
-	end
-	local r = tonumber(item.r)
-	local g = tonumber(item.g)
-	local b = tonumber(item.b)
-	if (not r or not g or not b) and typeof(item.color) == "Color3" then
-		r = math.floor(item.color.R * 255 + 0.5)
-		g = math.floor(item.color.G * 255 + 0.5)
-		b = math.floor(item.color.B * 255 + 0.5)
-	end
-	return {
-		char = item.char, reading = item.reading or "",
-		baseIncome = tonumber(item.baseIncome) or tonumber(item.income) or 0,
-		income = tonumber(item.income) or 0,
-		sizeTier = tonumber(item.sizeTier) or 1,
-		sizeName = item.sizeName or "ふつう",
-		zoneIndex = tonumber(item.zoneIndex) or 1,
-		zoneName = item.zoneName,
-		r = math.clamp(math.floor(r or 255), 0, 255),
-		g = math.clamp(math.floor(g or 255), 0, 255),
-		b = math.clamp(math.floor(b or 255), 0, 255),
-		glow = item.glow == true,
-		gold = item.gold == true,
-		gilded = item.gilded == true,
-		wordKind = tonumber(item.wordKind) or 0,
-		materials = type(item.materials) == "table" and item.materials or nil,
-		synthesized = item.synthesized == true,
-	}
-end
-
 -- ===== コアシステム刷新（v16: ひらがな生成・辞書・買取・倉庫・増築リセット・経済調整）=====
 do
 	local CORE = V12.CORE
@@ -1233,10 +1191,9 @@ do
 
 	function CORE.isZoneUnlocked(player, zIdx)
 		if zIdx <= 1 then return true end
-		local state = playerState[player]
+		local state = CORE._playerState and CORE._playerState[player]
 		if not state then return false end
-		if state.visitedZones and (state.visitedZones[zIdx]
-			or state.visitedZones[tostring(zIdx)]) then
+		if state.visitedZones and (state.visitedZones[zIdx] or state.visitedZones[tostring(zIdx)]) then
 			return true
 		end
 		for _, g in ipairs(CORE._GATES or {}) do
@@ -1266,21 +1223,19 @@ do
 			state.tablets = {}
 			state.pendingEggs = {}
 			state.warehouse = {}
-			-- 増築時は買取実績をリセット（図鑑の発見記録 discovered / createdKanji は残す！）
-			local bCount = 0
-			for _ in pairs(state.purchasedKanji or {}) do bCount = bCount + 1 end
-			state.prevBuyoutCount = (state.prevBuyoutCount or 0) + bCount
-			state.purchasedKanji = {}
+			-- 増築時も買取実績・効果（purchasedKanji / buyoutTraits）と図鑑の発見記録は残す！
+			state.purchasedKanji = state.purchasedKanji or {}
+			state.buyoutTraits = state.buyoutTraits or {}
 			state.expansionCount = (state.expansionCount or 0) + 1
 		end
 		return clearedCount
 	end
 
 	function CORE.checkDictReadySound(player)
-		local baseIndex = playerBase[player]
-		local state = playerState[player]
+		local baseIndex = CORE._playerBase and CORE._playerBase[player]
+		local state = CORE._playerState and CORE._playerState[player]
 		if not baseIndex or not state then return end
-		local base = bases[baseIndex]
+		local base = CORE._bases and CORE._bases[baseIndex]
 		if not base then return end
 		-- 一軍＋倉庫のひらがな（基底文字）を集計
 		local poolCount = {}
@@ -3162,7 +3117,48 @@ local REM12 = {
 	warehouseAction = makeRemote("RemoteFunction", "WarehouseAction"),
 }
 local savePlayer -- 後で定義（石板の保存に使う）
--- playerState / bases / playerBase はCOREブロックの前で宣言済み
+-- ===== プレイヤーの状態 =====
+local playerState = {} -- [player] = { training, shoe, machine, expand, discovered... }
+local bases = {}
+local playerBase = {}
+V12.CORE._playerState = playerState
+V12.CORE._bases = bases
+V12.CORE._playerBase = playerBase
+
+-- 倉庫アイテムをセーブ可能な形に整える。Color3はDataStoreに直接
+-- 保存できない（倉庫に1個でもあるとセーブ全体が失敗する）ので、
+-- 色はRGBの数値3つで持つ。旧形式（color=Color3）もここで変換する。
+function V12.normalizeWarehouseItem(item)
+	if type(item) ~= "table" or type(item.char) ~= "string" then
+		return nil
+	end
+	local r = tonumber(item.r)
+	local g = tonumber(item.g)
+	local b = tonumber(item.b)
+	if (not r or not g or not b) and typeof(item.color) == "Color3" then
+		r = math.floor(item.color.R * 255 + 0.5)
+		g = math.floor(item.color.G * 255 + 0.5)
+		b = math.floor(item.color.B * 255 + 0.5)
+	end
+	return {
+		char = item.char, reading = item.reading or "",
+		baseIncome = tonumber(item.baseIncome) or tonumber(item.income) or 0,
+		income = tonumber(item.income) or 0,
+		sizeTier = tonumber(item.sizeTier) or 1,
+		sizeName = item.sizeName or "ふつう",
+		zoneIndex = tonumber(item.zoneIndex) or 1,
+		zoneName = item.zoneName,
+		r = math.clamp(math.floor(r or 255), 0, 255),
+		g = math.clamp(math.floor(g or 255), 0, 255),
+		b = math.clamp(math.floor(b or 255), 0, 255),
+		glow = item.glow == true,
+		gold = item.gold == true,
+		gilded = item.gilded == true,
+		wordKind = tonumber(item.wordKind) or 0,
+		materials = type(item.materials) == "table" and item.materials or nil,
+		synthesized = item.synthesized == true,
+	}
+end
 
 -- 実物に近づいているか（サーバー側で位置を確認する。
 -- クライアントの申告では得できない）
@@ -3235,13 +3231,35 @@ function V12.benchBonus(player, bonus)
 	return bonus, false
 end
 
--- 🎆 花火の幸運が効いている間、抽選に足す光り換算の値
+-- 🐉 基地の装飾（金の龍像・屋根と旗・特定組み合わせ）による運ボーナス
+local FLAG_LUCK = { 0.3, 0.45, 0.6, 0.8, 1.0, 1.3 }
+function V12.decorLuck(player)
+	local state = playerState[player]
+	if not state then
+		return 0
+	end
+	local dragonLv = math.clamp(state.dragonLevel or 0, 0, 6)
+	local roofIdx = state.roofColor or 0
+	local luck = dragonLv * 0.35 + (FLAG_LUCK[roofIdx] or 0)
+	-- 特定の組み合わせ特別ボーナス（おじさんの独り言でほのめかす）
+	if roofIdx == 6 and dragonLv >= 3 then
+		-- 黄金の組み合わせ（きんの屋根と旗＋金の龍像Lv3以上）
+		luck = luck + 1.5
+	elseif roofIdx == 1 and dragonLv >= 1 then
+		-- 紅龍の組み合わせ（あかの屋根と旗＋金の龍像Lv1以上）
+		luck = luck + 0.6
+	end
+	return luck
+end
+
+-- 🎆 花火の幸運＋基地の装飾（龍像・旗）による光り換算の運値
 function V12.luckGlow(player)
 	local state = playerState[player]
+	local base = 0
 	if state and (state.luckUntil or 0) > os.clock() then
-		return V12.LUCK_GLOW
+		base = V12.LUCK_GLOW
 	end
-	return 0
+	return base + V12.decorLuck(player)
 end
 
 -- 🎆 幸運アップ状態を付与し、クライアントへ属性で同期する
@@ -3390,6 +3408,10 @@ local function applySpeed(player)
 	end
 	if (state.speedBoostUntil or 0) > os.clock() then
 		speed = speed + 4 -- 👟 スピードのくつ下（一時効果）
+	end
+	-- v16: ゲート通過＋谷通過のスピード連鎖コンボ（エリア退出まで継続・ゲート通過時のみ維持＆加点、最大+6）
+	if (state.gateComboBonus or 0) > 0 then
+		speed = speed + math.min(6, state.gateComboBonus)
 	end
 	-- 🦘 ジャンプのくつ下（一時効果）
 	humanoid.UseJumpPower = true
@@ -5436,8 +5458,8 @@ end
 -- 石板の壁の西位置（スロット拡張で西へ下がる）
 local function tabletWallX(state)
 	local expand = state and state.expand or 0
-	-- 西の外壁（x=-80）とワープゲートを塞がないよう余白を残す（基地中心 x=-48）
-	return math.max(-24, -17 - 3.5 * math.max(0, expand - 3))
+	-- 西の外壁（x=-80）とワープゲートを塞がないよう十分な余白（最大拡張時でも約13.5スタッド）を残す（基地中心 x=-48）
+	return math.max(-18.5, -17 - 1.5 * math.max(0, expand - 3))
 end
 local function tabletCap(state)
 	return V12.WALL_CAPS[(state and state.wallLevel or 0) + 1]
@@ -7473,30 +7495,30 @@ local GATES = {
 		hints = { ["明"] = "太陽と月", ["林"] = "木が2つ",
 			["岩"] = "山の大きな石" } },
 	{ index = 3, x = 692, circles = "○○",
-		candidates = { "星空", "森林", "花鳥" },
+		candidates = { "星空", "春風", "花鳥" },
 		hints = { ["星空"] = "夜の天井に光る粒々",
-			["森林"] = "緑の木々が集まる場所",
+			["春風"] = "花の季節にふくあたたかい流れ",
 			["花鳥"] = "春の色と羽の絵" } },
 	{ index = 4, x = 917, circles = "○○",
-		candidates = { "空港", "海岸", "図書" },
+		candidates = { "空港", "海岸", "家族" },
 		hints = { ["空港"] = "飛行機が発着する場所",
 			["海岸"] = "波が寄せる陸のへり",
-			["図書"] = "本が集まる場所" } },
+			["家族"] = "いっしょに暮らす人たち" } },
 	{ index = 5, x = 1142, circles = "○○",
-		candidates = { "写真", "銀行", "病院" },
-		hints = { ["写真"] = "カメラで残す姿",
-			["銀行"] = "お金を預ける場所",
-			["病院"] = "けがや体調を治す場所" } },
+		candidates = { "友達", "英語", "雪虎" },
+		hints = { ["友達"] = "いつも仲よしの相手",
+			["英語"] = "海の向こうで話すことば",
+			["雪虎"] = "白い冬と縞模様の獣" } },
 	{ index = 6, x = 1367, circles = "○○",
 		candidates = { "桜雪", "夢空", "龍雲" },
 		hints = { ["桜雪"] = "春の花と冬の白いもの",
 			["夢空"] = "眠る夜に見る天井",
 			["龍雲"] = "天に浮かぶ伝説の生き物の形" } },
 	{ index = 7, x = 1592, circles = "○○",
-		candidates = { "映画", "星龍", "月虎" },
+		candidates = { "映画", "子供", "大同小異" },
 		hints = { ["映画"] = "スクリーンで見る物語",
-			["星龍"] = "夜に光る粒をまとう伝説の生き物",
-			["月虎"] = "夜の光の下の縞模様の獣" } },
+			["子供"] = "おとなになる前の人",
+			["大同小異"] = "ほとんどおなじで少しちがう" } },
 }
 -- そのプレイヤーの合言葉（未割当ならランダムに決める）
 local function gatePassword(player, gate)
@@ -7606,8 +7628,7 @@ local function gateUnlocked(player, gate)
 	if not state then
 		return false
 	end
-	if state.visitedZones and (state.visitedZones[gate.index + 1] == true
-		or state.visitedZones[tostring(gate.index + 1)] == true) then
+	if state.visitedZones and state.visitedZones[gate.index + 1] == true then
 		return true
 	end
 	local password = gatePassword(player, gate)
@@ -7760,13 +7781,15 @@ task.spawn(function()
 			if state and root then
 				local x = root.Position.X
 				if state.prevX then
+					local z = root.Position.Z
+					local prevX = state.prevX
 					for _, gate in ipairs(GATES) do
 						if not RunService:IsStudio()
-							and state.prevX <= gate.x and x > gate.x
+							and prevX <= gate.x and x > gate.x
 							and not gateUnlocked(player, gate) then
 							root.CFrame = CFrame.new(gate.x - 4,
 								math.max(root.Position.Y, 4),
-								root.Position.Z)
+								z)
 							x = gate.x - 4
 							local now = os.clock()
 							if not state.gateAnnounceAt
@@ -7775,7 +7798,54 @@ task.spawn(function()
 								announce(player,
 									"⛩️ 門が開かない…合言葉がいるみたい")
 							end
+						elseif (prevX <= gate.x and x > gate.x) or (prevX >= gate.x and x < gate.x) then
+							local enteredZone = (x > gate.x) and (gate.index + 1) or gate.index
+							if math.abs(z) <= 12 and (RunService:IsStudio() or gateUnlocked(player, gate)) then
+								-- ゲート（アーチ内）を通過して隣エリアへ → ボーナスを維持しつつ、このエリアの谷通過で加点可能に
+								state.gateComboArmedZone = enteredZone
+								state.gateComboHitZone = nil
+							else
+								-- ゲートをくぐらずにエリア境界を越えた → コンボ＆加速を0にリセット
+								if (state.gateComboCount or 0) > 0 or (state.gateComboBonus or 0) > 0 or state.gateComboArmedZone then
+									state.gateComboArmedZone = nil
+									state.gateComboHitZone = nil
+									state.gateComboCount = 0
+									state.gateComboBonus = 0
+									state.gateComboUntil = 0
+									applySpeed(player)
+								end
+							end
 						end
+					end
+					-- ゲート通過済みエリア内で走りながら谷を通過したら、そのエリアを出るまでスピード+コンボ段数（最大+6）
+					local armedZone = state.gateComboArmedZone
+					if armedZone and state.gateComboHitZone ~= armedZone and V12.VALLEY_ZONES then
+						local vMag = root.AssemblyLinearVelocity.Magnitude
+						if vMag > 4 then
+							for _, v in ipairs(V12.VALLEY_ZONES) do
+								if v.zoneIndex == armedZone then
+									local dx = (x - v.x) / math.max(1, v.rx)
+									local dz = (z - v.z) / math.max(1, v.rz)
+									if dx * dx + dz * dz <= 1.0 then
+										state.gateComboHitZone = armedZone
+										state.gateComboCount = math.min(6, (state.gateComboCount or 0) + 1)
+										state.gateComboBonus = state.gateComboCount
+										state.gateComboUntil = 0
+										applySpeed(player)
+										break
+									end
+								end
+							end
+						end
+					end
+					-- 基地（安全地帯）に戻ったらコンボ＆加速をリセット
+					if x < 24 and ((state.gateComboCount or 0) > 0 or (state.gateComboBonus or 0) > 0 or state.gateComboArmedZone) then
+						state.gateComboArmedZone = nil
+						state.gateComboHitZone = nil
+						state.gateComboCount = 0
+						state.gateComboBonus = 0
+						state.gateComboUntil = 0
+						applySpeed(player)
 					end
 				end
 				state.prevX = x
@@ -8019,6 +8089,34 @@ local function pickEggChar(player, candidates, glow, nestDef, bonusGlow)
 				weight = weight * 2.5
 			end
 		end
+		-- v16: 辞書で選んだ「探したい文字」の出現率ブースト（買取済みならひらがなエリアで常に強化／未買取なら該当エリアで50回外れ後に強化＋龍像・旗の運ボーナス）
+		if state and state.targetKanji and nestDef and V12.CORE.isHiraganaChar(candidate[1]) then
+			local tChar = state.targetKanji
+			local tInfo = nil
+			for zi = 2, 8 do
+				for _, inf in ipairs(V12.CORE.AREA_KANJI_LIST[zi] or {}) do
+					if inf.char == tChar then tInfo = inf break end
+				end
+				if tInfo then break end
+			end
+			if tInfo then
+				local cZone = zoneIndexAtX(nestDef.position.X, nestDef.position.Z)
+				local isBought = state.purchasedKanji and state.purchasedKanji[tChar] == true
+				local decorLuck = player and V12.decorLuck(player) or 0
+				local decorMult = 1 + decorLuck * 0.45
+				local isPity = (isBought and cZone == 1) or (not isBought and cZone == tInfo.zoneIndex and (state.targetMissCount or 0) >= 50)
+				local isDecorArea = (not isBought and cZone == tInfo.zoneIndex and decorLuck > 0)
+				if isPity or isDecorArea then
+					local baseH = V12.CORE.normalizeHiraForPool(candidate[1])
+					for _, cp in utf8.codes(tInfo.reading or "") do
+						if V12.CORE.normalizeHiraForPool(utf8.char(cp)) == baseH then
+							weight = weight * (isPity and (8 * decorMult) or decorMult)
+							break
+						end
+					end
+				end
+			end
+		end
 		weights[i] = weight
 		totalWeight = totalWeight + weight
 	end
@@ -8046,6 +8144,31 @@ local function pickEggChar(player, candidates, glow, nestDef, bonusGlow)
 				if needed[candidate[1]] then
 					state.pity = math.min(30, pity + 1)
 					break
+				end
+			end
+		end
+		-- v16: 辞書目標の未出現カウンター（該当エリアで未買取ターゲットの必要ひらがなが出なかったらカウント）
+		if state.targetKanji and nestDef and V12.CORE.isHiraganaChar(picked[1]) then
+			local tChar = state.targetKanji
+			local isBought = state.purchasedKanji and state.purchasedKanji[tChar] == true
+			if not isBought then
+				local tInfo = nil
+				for zi = 2, 8 do
+					for _, inf in ipairs(V12.CORE.AREA_KANJI_LIST[zi] or {}) do
+						if inf.char == tChar then tInfo = inf break end
+					end
+					if tInfo then break end
+				end
+				if tInfo and zoneIndexAtX(nestDef.position.X, nestDef.position.Z) == tInfo.zoneIndex then
+					local basePicked = V12.CORE.normalizeHiraForPool(picked[1])
+					local hit = false
+					for _, cp in utf8.codes(tInfo.reading or "") do
+						if V12.CORE.normalizeHiraForPool(utf8.char(cp)) == basePicked then
+							hit = true
+							break
+						end
+					end
+					state.targetMissCount = hit and 0 or ((state.targetMissCount or 0) + 1)
 				end
 			end
 		end
@@ -8521,10 +8644,11 @@ function stealEgg(nest, player)
 	end
 	applySpeed(player) -- 卵の重さで少し遅くなる
 	V12.playSound(player, "steal")
-	-- v16: ひらがなエリアでは本が無限に湧く（2.5秒後に再出現）
-	if nest.def and not nest.def.noRespawn and not nest.def.golden
-		and zoneIndexAtX(nest.def.position.X, nest.def.position.Z) == 1 then
-		task.delay(2.5, function()
+	-- v16: 全エリアで本が無限に湧く（ひらがなエリア2.5秒／その他エリア8秒後に再出現）
+	if nest.def and not nest.def.noRespawn and not nest.def.golden then
+		local zIdx = zoneIndexAtX(nest.def.position.X, nest.def.position.Z)
+		local respawnWait = (zIdx == 1) and 2.5 or 8
+		task.delay(respawnWait, function()
 			if not nest.eggPart then
 				spawnNestEgg(nest)
 			end
@@ -11237,25 +11361,41 @@ REM.tryCombine.OnServerInvoke = function(player, selectedIndices, selectedVarian
 				end
 				local atBench = V12.nearBench(player)
 				local luck = V12.luckGlow(player)
+				local savedTrait = (state.purchasedKanji and state.purchasedKanji[chosen.char])
+					and state.buyoutTraits and state.buyoutTraits[chosen.char] or nil
+				local spawnIncome = (savedTrait and savedTrait.baseIncome) or chosen.income
+				local spawnColor = rollCharColor()
+				if savedTrait and type(savedTrait.color) == "table" and #savedTrait.color == 3 then
+					spawnColor = Color3.new(savedTrait.color[1], savedTrait.color[2], savedTrait.color[3])
+				end
+				local spawnGlow = savedTrait and savedTrait.glow == true or false
+				local spawnSize = (savedTrait and savedTrait.sizeTier)
+					or ((atBench or luck > 0) and rollSizeTier((atBench and V12.BENCH_SIZE_GLOW or 0) + luck) or nil)
+				local spawnGold = savedTrait and (savedTrait.gold == true or savedTrait.gilded == true) or false
 				local pet = consumeAndDeliver(player, base, state,
-					selectedSlots, chosen.char, chosen.reading, chosen.income,
-					rollCharColor(), false,
-					(atBench or luck > 0) and rollSizeTier(
-						(atBench and V12.BENCH_SIZE_GLOW or 0) + luck) or nil,
-					false, 1, false)
+					selectedSlots, chosen.char, chosen.reading, spawnIncome,
+					spawnColor, spawnGlow, spawnSize,
+					spawnGold, 1, false)
+				if pet and savedTrait and savedTrait.gilded then
+					pet.gilded = true
+				end
 				state.createdKanji = state.createdKanji or {}
 				state.createdKanji[chosen.char] = true
 				state.visitedZones = state.visitedZones or { [1] = true }
 				state.visitedZones[chosen.zoneIndex] = true
+				if state.targetKanji == chosen.char then
+					state.targetKanji = nil
+					state.targetMissCount = 0
+				end
 				tryPlacePending(player)
 				V12.CORE.checkDictReadySound(player)
 				task.spawn(savePlayer, player)
-				local income = pet and pet.income or chosen.income
+				local income = pet and pet.income or spawnIncome
 				return {
 					success = true, isNew = true, result = chosen.char,
 					reading = chosen.reading, income = income,
-					message = "🎉 「" .. readingStr .. "」から漢字「" .. chosen.char .. "」が生まれた！ 💰"
-						.. formatMoney(income) .. "/秒 -" .. formatMoney(fee) .. "円"
+					message = (savedTrait and "✨ 買取済み「" or "🎉 「") .. (savedTrait and (chosen.char .. "」が元の効果で復活したよ！") or (readingStr .. "」から漢字「" .. chosen.char .. "」が生まれた！"))
+						.. " 💰" .. formatMoney(income) .. "/秒 -" .. formatMoney(fee) .. "円"
 				}
 			end
 		end
@@ -11360,23 +11500,75 @@ REM12.getDict.OnServerInvoke = function(player)
 		pages = pages,
 		warehouseCap = V12.CORE.warehouseCap(state),
 		warehouseCount = #(state.warehouse or {}),
+		targetKanji = state.targetKanji,
+		targetMissCount = state.targetMissCount or 0,
 	}
 end
 
-REM12.buyoutKanji.OnServerInvoke = function(player, char)
+REM12.buyoutKanji.OnServerInvoke = function(player, char, sourceType, sourceIndex)
 	local state = playerState[player]
 	local money = getMoney(player)
 	if not state or not money or type(char) ~= "string" then
 		return { success = false, message = "買取できないみたい" }
 	end
-	if not (state.createdKanji and state.createdKanji[char]) then
-		return { success = false, message = "先に一度「" .. char .. "」を作ってから買い取ろう！" }
+	-- v16: オフラインボーナス受け取り
+	if char == "__OFFLINE_CLAIM__" then
+		local bonus = math.max(0, math.floor(tonumber(state.pendingOfflineBonus) or 0))
+		if bonus <= 0 then
+			player:SetAttribute("PendingOfflineBonus", 0)
+			player:SetAttribute("PendingOfflineSecs", 0)
+			return { success = false, message = "受け取れるボーナスはないよ" }
+		end
+		state.pendingOfflineBonus = 0
+		state.pendingOfflineSecs = 0
+		player:SetAttribute("PendingOfflineBonus", 0)
+		player:SetAttribute("PendingOfflineSecs", 0)
+		money.Value = money.Value + bonus
+		V12.playSound(player, "buy")
+		task.spawn(savePlayer, player)
+		return {
+			success = true,
+			amount = bonus,
+			message = "💰 留守中のボーナス " .. formatMoney(bonus) .. "円 を受け取ったよ！",
+		}
 	end
-	state.purchasedKanji = state.purchasedKanji or {}
-	if state.purchasedKanji[char] then
-		return { success = false, message = "「" .. char .. "」はもう買取済みだよ" }
+	-- v16: 辞書からの「探す」ターゲット設定
+	if char == "__TARGET__" then
+		local tChar = sourceType
+		if type(tChar) ~= "string" or tChar == "" or state.targetKanji == tChar then
+			state.targetKanji = nil
+			state.targetMissCount = 0
+			task.spawn(savePlayer, player)
+			return { success = true, targetKanji = nil, message = "探索を解除したよ" }
+		end
+		state.targetKanji = tChar
+		state.targetMissCount = 0
+		task.spawn(savePlayer, player)
+		local isBought = state.purchasedKanji and state.purchasedKanji[tChar] == true
+		return {
+			success = true, targetKanji = tChar,
+			message = isBought
+				and ("🎯 「" .. tChar .. "」を目標にした！ひらがなエリアでひらがなが集まりやすくなるよ！")
+				or ("🎯 「" .. tChar .. "」を目標にした！該当エリアで50回出なかったら出現率アップ！")
+		}
 	end
-	local zIdx = 2
+	local traitSrc = nil
+	local baseIndex = playerBase[player]
+	local base = baseIndex and bases[baseIndex]
+	if sourceType == "base" and base and type(sourceIndex) == "number" then
+		local slot = base.slots and base.slots[sourceIndex]
+		if slot and slot.pet and slot.pet.hatched then
+			traitSrc = slot.pet
+			char = slot.pet.char or char
+		end
+	elseif sourceType == "warehouse" and type(sourceIndex) == "number" then
+		local item = state.warehouse and state.warehouse[sourceIndex]
+		if item then
+			traitSrc = item
+			char = item.char or char
+		end
+	end
+	local zIdx = nil
 	for zi = 2, 8 do
 		for _, info in ipairs(V12.CORE.AREA_KANJI_LIST[zi] or {}) do
 			if info.char == char then
@@ -11384,6 +11576,19 @@ REM12.buyoutKanji.OnServerInvoke = function(player, char)
 				break
 			end
 		end
+		if zIdx then break end
+	end
+	if not zIdx then
+		return { success = false, message = "「" .. char .. "」は買取できない文字だよ" }
+	end
+	state.createdKanji = state.createdKanji or {}
+	if not state.createdKanji[char] and not traitSrc then
+		return { success = false, message = "先に一度「" .. char .. "」を作ってから買い取ろう！" }
+	end
+	state.purchasedKanji = state.purchasedKanji or {}
+	state.buyoutTraits = state.buyoutTraits or {}
+	if state.purchasedKanji[char] then
+		return { success = false, message = "「" .. char .. "」はもう買取済みだよ" }
 	end
 	local price = V12.CORE.buyoutPrice(char, zIdx, state, money.Value)
 	if money.Value < price then
@@ -11391,10 +11596,28 @@ REM12.buyoutKanji.OnServerInvoke = function(player, char)
 	end
 	money.Value = money.Value - price
 	state.purchasedKanji[char] = true
+	state.createdKanji[char] = true
+	if traitSrc then
+		local col = traitSrc.color
+		local colArr = nil
+		if typeof(col) == "Color3" then
+			colArr = { col.R, col.G, col.B }
+		elseif type(col) == "table" and #col == 3 then
+			colArr = { col[1], col[2], col[3] }
+		end
+		state.buyoutTraits[char] = {
+			sizeTier = traitSrc.sizeTier or 1,
+			gilded = traitSrc.gilded == true,
+			gold = traitSrc.gold == true,
+			glow = traitSrc.glow == true,
+			baseIncome = traitSrc.baseIncome or traitSrc.income,
+			color = colArr,
+		}
+	end
 	task.spawn(savePlayer, player)
 	return {
 		success = true,
-		message = "📜 「" .. char .. "」を " .. formatMoney(price) .. "円で買い取った！ひらがなエリアのひらがなからも作れるよ！"
+		message = "📜 「" .. char .. "」を " .. formatMoney(price) .. "円で買い取った！効果つきでひらがなエリアから復活できるよ！"
 	}
 end
 
@@ -11409,7 +11632,7 @@ REM12.warehouseAction.OnServerInvoke = function(player, action, index, secondInd
 	local cap = V12.CORE.warehouseCap(state)
 	local function packPet(pet)
 		-- 色はColor3のまま入れない（セーブ全体が失敗する）。
-		-- RGB数値で持ち、熟語の金印（gold）も落とさない。
+		-- RGB数値で持ち、熟語の金印（gold）やzoneNameも落とさない。
 		local color = pet.color or Color3.fromRGB(255, 255, 255)
 		return {
 			char = pet.char, reading = pet.reading,
@@ -13355,8 +13578,9 @@ do
 	end)
 end
 
--- おじさんが時々ぽろっと言う（合言葉のヒントは昔のお客さんの話に隠す）
+-- おじさんが時々ぽろっと言う（ヒントや小ネタは日常のぼやきに混ぜてランダム抽選）
 local CLERK_LINES = {
+	-- 既存セリフ
 	"いらっしゃい。くつは足に合うのが一番だよ",
 	"そういえば昔、『門の合言葉は人によって違う』って言ってたお客さんがいたよ",
 	"基地は広いほど、文字もくつろげるってもんだ",
@@ -13372,9 +13596,34 @@ local CLERK_LINES = {
 	"ひらがなで読み方を完成させると、いいことがあるらしいよ",
 	"石碑の文字は、読む人によって違うらしいよ",
 	"最果てには、漢字検定1級みたいな字が眠ってるって話だよ",
+	-- ヒント・小ネタ（v16追加）
+	"ワシが若い頃は逃げていてもちゃんと礼儀を守ったもんだ",
+	"落とし穴には気をつけろよ？落とし穴の場所は毎日変わるんだ",
+	"地面の丸い跡に乗ると足を滑らすぞ？まあ、そのおかげで逃げ切れたってやつもいたけどな",
+	"辞書は見るだけじゃだめだ。ちゃんと使えよ",
+	"エリアの境目にある門。あそこには神様がいるんだ。礼儀を通すヤツには、神様もご褒美をくれるってもんだ",
+	"昔、きん色の屋根と旗に立派な龍の像を合わせてたお客さんがいたんだが…やけに羽振りが良さそうだったな",
+	"あかい旗の下に龍の像を置いたヤツも、けっこう楽しそうだったぞ。まあ、気のせいかもな",
+	-- ごまかし
+	"ワシの話を信じるのか？変わったヤツがいたものだな",
+	-- 日常のぼやき・世間話・それっぽいダミー
+	"靴は自分にあったものがいちばんだ",
+	"今日もいい天気だなあ。こういう日は昼寝がしたくなるよ",
+	"朝ごはんは食べたか？腹が減っては足も動かんぞ",
+	"昔はもっと木が多かった気がするんだが…気のせいかねえ",
+	"風が強い日は、遠くの方まで聞こえる気がするんだ",
+	"カウンターの裏に何か隠してないかって？ホコリくらいだ",
+	"赤いくつのほうが速く走れる気がするヤツ、けっこう多いんだよな",
+	"店の前に立つとき、右足から入ると運が上がる…かもしれないぞ",
+	"たまには基地に帰って、文字たちの顔を見てやるといい",
+	"夜になると腰が痛むんだ。まあ、年のせいだろうな",
+	"急いでるときほど、変な石につまずくもんだよ",
+	"この前、変な形の雲を見たんだ。文字に見えたような、見えなかったような…",
+	"高いものを買えば偉いってもんでもないぞ。使いこなしてこそだ",
+	"ワシが若い頃は、走ってる途中にあいさつを欠かさなかったもんさ",
 }
 task.spawn(function()
-	local lineIndex = 0
+	local lastLineIndex = 0
 	local lastSpokeAt = 0
 	while true do
 		task.wait(5)
@@ -13390,7 +13639,11 @@ task.spawn(function()
 		end
 		if #nearPlayers > 0 and os.clock() - lastSpokeAt >= 38 then
 			lastSpokeAt = os.clock()
-			lineIndex = lineIndex % #CLERK_LINES + 1
+			local lineIndex = math.random(1, #CLERK_LINES)
+			if #CLERK_LINES > 1 and lineIndex == lastLineIndex then
+				lineIndex = lineIndex % #CLERK_LINES + 1
+			end
+			lastLineIndex = lineIndex
 			local line = CLERK_LINES[lineIndex]
 			if shopkeeperLabel then
 				shopkeeperLabel.Text = "「" .. line .. "」"
@@ -13706,6 +13959,9 @@ local function serializePlayer(player)
 			return list
 		end)(),
 		purchasedKanji = state.purchasedKanji or {},
+		buyoutTraits = state.buyoutTraits or {},
+		targetKanji = state.targetKanji,
+		targetMissCount = state.targetMissCount or 0,
 		createdKanji = state.createdKanji or {},
 		visitedZones = state.visitedZones or { [1] = true },
 		unvisitedSeenZones = state.unvisitedSeenZones or {},
@@ -13713,6 +13969,9 @@ local function serializePlayer(player)
 		hiraganaTotal = state.hiraganaTotal or 0,
 		prevBuyoutCount = state.prevBuyoutCount or 0,
 		expansionCount = state.expansionCount or 0,
+		-- v16: オフラインボーナス用タイムスタンプ＆終了時秒間収入
+		lastLogoutAt = os.time(),
+		lastIncomePerSec = math.max(0, math.floor(tonumber(player:GetAttribute("IncomePerSec")) or 0)),
 	}
 end
 
@@ -13921,9 +14180,11 @@ local function applySaveData(player, data)
 		end
 	end
 	state.purchasedKanji = type(data.purchasedKanji) == "table" and data.purchasedKanji or {}
+		state.buyoutTraits = type(data.buyoutTraits) == "table" and data.buyoutTraits or {}
+	state.targetKanji = type(data.targetKanji) == "string" and data.targetKanji or nil
+	state.targetMissCount = type(data.targetMissCount) == "number" and data.targetMissCount or 0
 	state.createdKanji = type(data.createdKanji) == "table" and data.createdKanji or {}
 	-- エリア番号キーはセーブ往復で文字列になるので数値に戻す
-	-- （戻さないと再入場で小1ゲート等が閉じ直す）
 	local function zoneKeyTable(saved)
 		local result = {}
 		if type(saved) == "table" then
@@ -13943,6 +14204,23 @@ local function applySaveData(player, data)
 	state.hiraganaTotal = type(data.hiraganaTotal) == "number" and data.hiraganaTotal or 0
 	state.prevBuyoutCount = type(data.prevBuyoutCount) == "number" and data.prevBuyoutCount or 0
 	state.expansionCount = type(data.expansionCount) == "number" and data.expansionCount or 0
+	-- v16: オフラインボーナス算出（3分未満は出さない／最大8時間／効率15%）
+	state.pendingOfflineBonus = 0
+	state.pendingOfflineSecs = 0
+	if type(data.lastLogoutAt) == "number" and type(data.lastIncomePerSec) == "number"
+		and data.lastLogoutAt > 0 and data.lastIncomePerSec > 0 then
+		local elapsed = math.max(0, os.time() - data.lastLogoutAt)
+		if elapsed >= 180 then
+			local capped = math.min(elapsed, 28800)
+			local bonus = math.floor(data.lastIncomePerSec * capped * 0.15)
+			if bonus > 0 then
+				state.pendingOfflineBonus = bonus
+				state.pendingOfflineSecs = capped
+				player:SetAttribute("PendingOfflineBonus", bonus)
+				player:SetAttribute("PendingOfflineSecs", capped)
+			end
+		end
+	end
 	local money = getMoney(player)
 	if money and type(data.money) == "number" then
 		money.Value = math.max(0, math.floor(data.money))
@@ -14420,28 +14698,15 @@ local function clearPlayerState(player)
 	state.headlightAngle = 0
 	state.warehouse = {}
 	state.purchasedKanji = {}
-	state.createdKanji = {}
 	state.visitedZones = { [1] = true }
-	state.unvisitedSeenZones = {}
-	state.hiraganaSeen = {}
-	state.hiraganaTotal = 0
-	state.prevBuyoutCount = 0
-	state.expansionCount = 0
 	state.hiraStealCount = 0
-	state.pocket = nil
-	state.batSlowUntil = nil
-	state.climbing = false
-	state.discoveryDepth = 0
-	state.pendingDesc = nil
-	state.fireworkCooldownUntil = nil
-	state.fluteCooldownUntil = nil
-	state.luckUntil = nil
-	state.monitorRefreshAt = nil
-	state.popupAcc = 0
-	state.onTreadmill = false
-	state.runTrack = nil
-	state.runCharacter = nil
-	V12.CORE.lastDictReady[player] = nil
+	state.pendingOfflineBonus = 0
+	state.pendingOfflineSecs = 0
+	state.buyoutTraits = {}
+	state.targetKanji = nil
+	state.targetMissCount = 0
+	player:SetAttribute("PendingOfflineBonus", 0)
+	player:SetAttribute("PendingOfflineSecs", 0)
 	state.bagItems = {}
 	state.accessories = {}
 	state.equippedAccessory = nil
@@ -14457,6 +14722,11 @@ local function clearPlayerState(player)
 	state.radarUntil = nil
 	state.inRiver = false
 	state.prevX = nil
+	state.gateComboArmedZone = nil
+	state.gateComboHitZone = nil
+	state.gateComboCount = 0
+	state.gateComboBonus = 0
+	state.gateComboUntil = 0
 	state.gateAnnounceAt = nil
 	state.loading = false
 	state.loadDiscoveries = 0
@@ -14692,10 +14962,6 @@ Players.PlayerAdded:Connect(function(player)
 		accessories = {}, equippedAccessory = nil, wrenches = {},
 		headlight = false, headlightRange = 0, headlightAngle = 0,
 		bagItems = {}, saveSlot = 1,
-		warehouse = {}, purchasedKanji = {}, createdKanji = {},
-		visitedZones = { [1] = true }, unvisitedSeenZones = {},
-		hiraganaSeen = {}, hiraganaTotal = 0,
-		prevBuyoutCount = 0, expansionCount = 0, hiraStealCount = 0,
 		onTreadmill = false, inRiver = false, popupAcc = 0, prevX = nil,
 		runTrack = nil, runCharacter = nil, dataLoaded = false,
 	}
@@ -15287,8 +15553,32 @@ task.spawn(function()
 		end
 	end
 	local spawnPos = (mainSpawn and mainSpawn:IsA("BasePart")) and mainSpawn.Position or Vector3.new(-35, -0.6, 0)
+	-- 自動生成ではない手動配置アセット（workspace直下）の座標を収集し、重なりを防止する
+	-- ※ マップ全体や地面・闘技場などの巨大なModelで全域が塞がらないよう、半径40未満の単体プロップのみ対象にする
+	local manualAssetAvoid = {}
+	for _, ch in ipairs(workspace:GetChildren()) do
+		if ch ~= world and ch ~= mainSpawn and ch.Name ~= "Baseplate" and ch.Name ~= "Terrain"
+			and not string.find(string.lower(ch.Name), "arena", 1, true)
+			and not string.find(string.lower(ch.Name), "ground", 1, true)
+			and not string.find(string.lower(ch.Name), "map", 1, true) then
+			if ch:IsA("Model") then
+				local okB, cf, sz = pcall(function() return ch:GetBoundingBox() end)
+				if okB and cf and sz then
+					local halfSpan = math.max(sz.X, sz.Z) * 0.5
+					if halfSpan <= 40 then
+						table.insert(manualAssetAvoid, { x = cf.Position.X, z = cf.Position.Z, r = halfSpan + 6 })
+					end
+				end
+			elseif ch:IsA("BasePart") then
+				local halfSpan = math.max(ch.Size.X, ch.Size.Z) * 0.5
+				if halfSpan <= 40 then
+					table.insert(manualAssetAvoid, { x = ch.Position.X, z = ch.Position.Z, r = halfSpan + 6 })
+				end
+			end
+		end
+	end
 	local function isClear(x, z, minSpacing)
-		-- 通路・安全地帯・スポーン周囲・鳥居・川・巣をしっかり避ける
+		-- 通路・安全地帯・スポーン周囲・鳥居・川・巣・手動配置アセットをしっかり避ける
 		if x < 24 or math.abs(z) < 28 then
 			return false
 		end
@@ -15306,6 +15596,12 @@ task.spawn(function()
 		for _, obs in ipairs(obstacles) do
 			local dx, dz = x - obs.x, z - obs.z
 			if dx * dx + dz * dz < (obs.r + 10) ^ 2 then
+				return false
+			end
+		end
+		for _, m in ipairs(manualAssetAvoid) do
+			local dx, dz = x - m.x, z - m.z
+			if dx * dx + dz * dz < m.r * m.r then
 				return false
 			end
 		end
@@ -15469,7 +15765,7 @@ task.spawn(function()
 								obj:PivotTo(CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0) * origPivotRot)
 								-- 全パーツの実際の最下端Yを計測して地面上面に確実に接地（-0.25で浮き防止）
 								local lowestY = computeLowestVisibleY(obj)
-								obj:PivotTo(obj:GetPivot() + Vector3.new(0, (visualGroundY - 0.25) - lowestY, 0))
+								obj:PivotTo(obj:GetPivot() + Vector3.new(0, (visualGroundY - 3) - lowestY, 0))
 								for _, desc in ipairs(obj:GetDescendants()) do
 									if desc:IsA("BasePart") then
 										desc.Anchored = true
@@ -15486,7 +15782,7 @@ task.spawn(function()
 								local yaw = math.rad(rng:NextNumber(0, 360))
 								obj.CFrame = CFrame.new(x, visualGroundY, z) * CFrame.Angles(0, yaw, 0) * origPivotRot
 								local lowestY = computeLowestVisibleY(obj)
-								obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.25) - lowestY, 0)
+								obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 3) - lowestY, 0)
 							end
 							tuneFoliageColor(obj, zIdx)
 							obj.Parent = decoFolder
@@ -15496,6 +15792,133 @@ task.spawn(function()
 							totalPlaced = totalPlaced + 1
 							break
 						end
+					end
+				end
+			end
+		end
+	end
+
+	-- v16: ServerStorageの木・岩・自然アセットをエリアにふさわしい種類＋エリア色に絞ってランダム配置
+	-- （森林/草原＝木と岩、火山/洞窟＝岩のみ、海岸＝ヤシ/岩、砂漠＝サボテン/岩 等）
+	do
+		local treeTpls, rockTpls, palmTpls, cactusTpls, pineTpls = {}, {}, {}, {}, {}
+		for _, tpl in ipairs(templateOrder) do
+			local lower = string.lower(tpl.Name)
+			if not isVolcanoRockChunk(tpl)
+				and not isVolcanoAsset(tpl.Name)
+				and not isHillAsset(tpl.Name)
+				and not isWaterfallAsset(tpl.Name)
+				and not isBuildingAsset(tpl.Name) then
+				if string.find(lower, "rock") ~= nil or string.find(lower, "stone") ~= nil then
+					table.insert(rockTpls, tpl)
+				end
+				if string.find(lower, "palm") ~= nil then
+					table.insert(palmTpls, tpl)
+				elseif string.find(lower, "cactus") ~= nil then
+					table.insert(cactusTpls, tpl)
+				elseif string.find(lower, "pine") ~= nil then
+					table.insert(pineTpls, tpl)
+					table.insert(treeTpls, tpl)
+				elseif string.find(lower, "tree") ~= nil
+					or string.find(lower, "bush") ~= nil
+					or string.find(lower, "wood") ~= nil then
+					table.insert(treeTpls, tpl)
+				end
+			end
+		end
+		local function mergePools(...)
+			local out = {}
+			for _, pool in ipairs({ ... }) do
+				for _, t in ipairs(pool) do
+					table.insert(out, t)
+				end
+			end
+			return out
+		end
+		local zonePools = {
+			[1] = { count = 6, pool = mergePools(treeTpls, rockTpls) }, -- 草原: 木と岩
+			[2] = { count = 8, pool = mergePools(treeTpls, rockTpls) }, -- 森林: 木と岩を多め
+			[3] = { count = 6, pool = (#palmTpls > 0) and mergePools(palmTpls, rockTpls) or rockTpls }, -- 海岸: ヤシと岩
+			[4] = { count = 6, pool = (#cactusTpls > 0) and mergePools(cactusTpls, rockTpls) or rockTpls }, -- 砂漠: サボテンと岩
+			[5] = { count = 6, pool = rockTpls }, -- 洞窟: 岩のみ
+			[6] = { count = 6, pool = (#pineTpls > 0) and mergePools(pineTpls, rockTpls) or mergePools(treeTpls, rockTpls) }, -- 雪: 松/木と岩
+			[7] = { count = 7, pool = rockTpls }, -- 火山: 岩のみ
+			[8] = { count = 6, pool = mergePools(treeTpls, rockTpls) }, -- 最果て: 木と岩
+		}
+		local zoneRockTint = {
+			[1] = Color3.fromRGB(115, 152, 86),
+			[2] = Color3.fromRGB(72, 112, 66),
+			[3] = Color3.fromRGB(214, 192, 146),
+			[4] = Color3.fromRGB(198, 152, 98),
+			[5] = Color3.fromRGB(98, 102, 114),
+			[6] = Color3.fromRGB(224, 236, 248),
+			[7] = Color3.fromRGB(74, 54, 48),
+			[8] = Color3.fromRGB(118, 92, 168),
+		}
+		local function tintNatureToZone(obj, zIdx)
+			local target = zoneRockTint[zIdx]
+			if not target then return end
+			local function applyTint(part)
+				if not part:IsA("BasePart") or part.Transparency >= 0.99 then return end
+				local lower = string.lower(part.Name)
+				local isTrunk = string.find(lower, "trunk") ~= nil or string.find(lower, "bark") ~= nil or string.find(lower, "stem") ~= nil
+				if isTrunk then return end
+				part.Color = part.Color:Lerp(target, 0.55)
+			end
+			applyTint(obj)
+			for _, desc in ipairs(obj:GetDescendants()) do
+				applyTint(desc)
+			end
+		end
+		for zIdx = 1, 8 do
+			local cfg = zonePools[zIdx]
+			local pool = cfg and cfg.pool
+			if not pool or #pool == 0 then
+				pool = (#rockTpls > 0) and rockTpls or treeTpls
+			end
+			local bounds = zoneBounds(zIdx)
+			if bounds and pool and #pool > 0 then
+				local extraAdded = 0
+				for _try = 1, 180 do
+					if extraAdded >= cfg.count then break end
+					local x = rng:NextNumber(bounds[1], bounds[2])
+					local side = rng:NextInteger(0, 1) == 0 and -1 or 1
+					local z = side * rng:NextNumber(34, 98)
+					if isClear(x, z, 14) then
+						local tpl = pool[rng:NextInteger(1, #pool)]
+						local obj = tpl:Clone()
+						local origPivotRot = tpl:IsA("Model") and tpl:GetPivot().Rotation or tpl.CFrame.Rotation
+						if obj:IsA("Model") then
+							local scale = rng:NextNumber(0.90, 1.18)
+							pcall(function() obj:ScaleTo(obj:GetScale() * scale) end)
+							local yaw = math.rad(rng:NextNumber(0, 360))
+							obj:PivotTo(CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0) * origPivotRot)
+							local lowestY = computeLowestVisibleY(obj)
+							obj:PivotTo(obj:GetPivot() + Vector3.new(0, (visualGroundY - 3) - lowestY, 0))
+							for _, desc in ipairs(obj:GetDescendants()) do
+								if desc:IsA("BasePart") then
+									desc.Anchored = true
+									desc.CanCollide = true
+									desc.CanQuery = true
+									desc.CanTouch = true
+								end
+							end
+						else
+							obj.Anchored = true
+							obj.CanCollide = true
+							obj.CanQuery = true
+							obj.CanTouch = true
+							local yaw = math.rad(rng:NextNumber(0, 360))
+							obj.CFrame = CFrame.new(x, visualGroundY, z) * CFrame.Angles(0, yaw, 0) * origPivotRot
+							local lowestY = computeLowestVisibleY(obj)
+							obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 3) - lowestY, 0)
+						end
+						tuneFoliageColor(obj, zIdx)
+						tintNatureToZone(obj, zIdx)
+						obj.Parent = decoFolder
+						table.insert(placed, { x = x, z = z })
+						extraAdded = extraAdded + 1
+						totalPlaced = totalPlaced + 1
 					end
 				end
 			end
@@ -15598,7 +16021,7 @@ task.spawn(function()
 							obj:PivotTo(CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0) * origPivotRot)
 							flattenHillHeight(obj, 0.52)
 							local lowestY = computeLowestVisibleY(obj)
-							obj:PivotTo(obj:GetPivot() + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0))
+							obj:PivotTo(obj:GetPivot() + Vector3.new(0, (visualGroundY - 3) - lowestY, 0))
 							for _, desc in ipairs(obj:GetDescendants()) do
 								if desc:IsA("BasePart") then
 									desc.Anchored = true
@@ -15611,7 +16034,7 @@ task.spawn(function()
 							obj.Size = Vector3.new(obj.Size.X * 0.5, math.max(0.6, obj.Size.Y * 0.26), obj.Size.Z * 0.5)
 							obj.CFrame = CFrame.new(x, visualGroundY, z) * origPivotRot
 							local lowestY = computeLowestVisibleY(obj)
-							obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0)
+							obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 3) - lowestY, 0)
 						end
 						tintHillToZone(obj, zIdx)
 						obj.Parent = decoFolder
@@ -15707,6 +16130,8 @@ task.spawn(function()
 						basin.CanQuery = false
 						basin.CFrame = CFrame.new(vx, 0.40, vz) * CFrame.Angles(0, yaw, math.rad(90))
 						basin.Parent = valleyFolder
+						V12.VALLEY_ZONES = V12.VALLEY_ZONES or {}
+						table.insert(V12.VALLEY_ZONES, { x = vx, z = vz, rx = rx * 0.58, rz = rz * 0.58, zoneIndex = zIdx })
 
 						-- 窪地の外周になだらかな高低差を作る土手（通り抜け可能でハマらない）
 						for k = 1, 8 do
@@ -15783,7 +16208,7 @@ task.spawn(function()
 							rockPart.CanTouch = true
 							rockPart.CFrame = CFrame.new(x, visualGroundY, z) * CFrame.Angles(0, yaw, 0)
 							local lowestY = computeLowestVisibleY(rockPart)
-							rockPart.CFrame = rockPart.CFrame + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0)
+							rockPart.CFrame = rockPart.CFrame + Vector3.new(0, (visualGroundY - 3) - lowestY, 0)
 							rockPart.Parent = decoFolder
 							table.insert(placed, { x = x, z = z })
 							placedVolcanoRocks = placedVolcanoRocks + 1
@@ -15855,7 +16280,7 @@ task.spawn(function()
 							obj.CanTouch = true
 							obj.CFrame = CFrame.new(x, visualGroundY, z) * CFrame.Angles(0, math.rad(rng:NextNumber(0, 360)), 0) * origPivotRot
 							local lowestY = computeLowestVisibleY(obj)
-							obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.35) - lowestY, 0)
+							obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 3) - lowestY, 0)
 						end
 						obj.Parent = decoFolder
 						table.insert(placed, { x = x, z = z })
@@ -16007,7 +16432,7 @@ task.spawn(function()
 					local yaw = math.rad(rng:NextNumber(0, 360))
 					obj.CFrame = CFrame.new(sx, visualGroundY, sz) * CFrame.Angles(0, yaw, 0) * origPivotRot
 					local lowestY = computeLowestVisibleY(obj)
-					obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 0.25) - lowestY, 0)
+					obj.CFrame = obj.CFrame + Vector3.new(0, (visualGroundY - 3) - lowestY, 0)
 				end
 				tuneFoliageColor(obj, zIdx)
 				obj.Parent = decoFolder
@@ -16656,25 +17081,8 @@ task.spawn(function()
 		end
 	end
 
-	-- 4. 自動配置されたアセット（AssetLandscape内）をすべて地面方向に -3 スタッド移動
-	-- ※手動配置で保護された Volcano 等（rescuedVolcanoes）は動かさない
-	local rescuedSet = {}
-	for _, v in ipairs(rescuedVolcanoes) do
-		rescuedSet[v] = true
-	end
-	local shiftOffset = Vector3.new(0, -3, 0)
+	-- 4. 自動配置アセットの一律 Y-3 沈め込みは地面下への突き出し原因になるため停止
 	local shiftedCount = 0
-	for _, ch in ipairs(decoFolder:GetChildren()) do
-		if not rescuedSet[ch] then
-			if ch:IsA("Model") then
-				ch:PivotTo(ch:GetPivot() + shiftOffset)
-				shiftedCount = shiftedCount + 1
-			elseif ch:IsA("BasePart") then
-				ch.CFrame = ch.CFrame + shiftOffset
-				shiftedCount = shiftedCount + 1
-			end
-		end
-	end
 
 	print("[文字を盗め v14_asset] 安全チェック完了(削除Script=" .. removedScripts
 		.. ", 削除Camera/Lighting=" .. removedExtras
@@ -16686,7 +17094,7 @@ task.spawn(function()
 		.. " / サイド配置=" .. sidePlaced
 		.. " / 基地土台=" .. baseFoundCount
 		.. " / 自動配置数=" .. totalPlaced
-		.. " / Y-3調整=" .. shiftedCount
+		.. " / Y-3調整=" .. shiftedCount .. "(停止)"
 		.. " / 岩積み外周壁作成完了")
 end)
 
@@ -18054,7 +18462,7 @@ task.spawn(function()
 	local function buildEntranceForBase(base)
 		local st = base.owner and playerState[base.owner] or nil
 		local wx = tabletWallX(st)
-		local pos = base.center + Vector3.new(wx - 2.6, 4.6, 0)
+		local pos = base.center + Vector3.new(wx - 4.2, 4.6, 0)
 		local portal = Instance.new("Part")
 		portal.Name = "WarpPortal_Base" .. base.index
 		portal.Size = Vector3.new(0.8, 9.2, 6.2)
@@ -18077,7 +18485,7 @@ task.spawn(function()
 		prompt.ActionText = "光の中に入る"
 		prompt.ObjectText = "最果てへの道"
 		prompt.HoldDuration = 0.2
-		prompt.MaxActivationDistance = 10
+		prompt.MaxActivationDistance = 12
 		prompt.RequiresLineOfSight = false
 		prompt.Enabled = false
 		prompt.Parent = portal
@@ -18119,7 +18527,7 @@ task.spawn(function()
 			for _, e in ipairs(entrances) do
 				local st = e.base.owner and playerState[e.base.owner] or nil
 				local wx = tabletWallX(st)
-				e.portal.Position = e.base.center + Vector3.new(wx - 2.6, 4.6, 0)
+				e.portal.Position = e.base.center + Vector3.new(wx - 4.2, 4.6, 0)
 			end
 		end
 	end)

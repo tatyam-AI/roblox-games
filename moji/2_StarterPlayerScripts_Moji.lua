@@ -403,7 +403,7 @@ local BENCH_AREA_NAMES = { "全部", "ひらがな", "1年生", "2年生", "3年
 local benchTab = 0 -- 0=全部、1〜8=エリア
 local benchTabButtons = {}
 local lastBenchState = nil
-local renderBench, refreshBench -- 後で定義（石板ボタンからrefreshBenchを呼ぶ）
+local renderBench -- 後で定義
 local benchTabRow = Instance.new("Frame")
 benchTabRow.Size = UDim2.new(1, -24, 0, 30)
 benchTabRow.Position = UDim2.new(0, 12, 0, 8)
@@ -819,7 +819,7 @@ function renderBench(state, keepSelection)
 	refreshSelection()
 end
 
-refreshBench = function()
+local function refreshBench()
 	local ok, state = pcall(function()
 		return getBaseStateRemote:InvokeServer()
 	end)
@@ -2332,9 +2332,11 @@ end
 local shopButton = makeIconButton(150, "🛒", Color3.fromRGB(230, 160, 60))
 shopButton.MouseButton1Click:Connect(toggleShop)
 
+-- local上限200対策: 辞書・倉庫ブロックを関数化（中身の動作は同じ。
+-- 2027-01-02同期時にluau-compileで上限超過を確認したため）
+local dictPanel, warehousePanel
+local function setupDictWarehouse()
 -- ===== v16: 辞書パネル（右端アイコン列に追加）=====
-local dictPanel
-;(function() -- local上限対策: 辞書パネルを関数化（動作は同じ）
 dictPanel = makePanel("📚 辞書", false, true)
 local dictTabRow = Instance.new("ScrollingFrame")
 dictTabRow.Size = UDim2.new(1, -24, 0, 34)
@@ -2352,8 +2354,8 @@ dictTabLayout.Padding = UDim.new(0, 6)
 dictTabLayout.Parent = dictTabRow
 
 local dictBody = Instance.new("ScrollingFrame")
-dictBody.Size = UDim2.new(1, -24, 1, -112)
-dictBody.Position = UDim2.new(0, 12, 0, 102)
+dictBody.Size = UDim2.new(1, -24, 1, -148)
+dictBody.Position = UDim2.new(0, 12, 0, 138)
 dictBody.BackgroundColor3 = Color3.fromRGB(250, 245, 230)
 dictBody.BorderSizePixel = 0
 dictBody.ScrollBarThickness = 8
@@ -2361,13 +2363,15 @@ dictBody.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
 dictBody.Parent = dictPanel
 addCorner(dictBody, 10)
 local dictBodyPad = Instance.new("UIPadding")
-dictBodyPad.PaddingLeft = UDim.new(0, 14)
-dictBodyPad.PaddingRight = UDim.new(0, 18)
-dictBodyPad.PaddingTop = UDim.new(0, 12)
-dictBodyPad.PaddingBottom = UDim.new(0, 12)
+dictBodyPad.PaddingLeft = UDim.new(0, 10)
+dictBodyPad.PaddingRight = UDim.new(0, 14)
+dictBodyPad.PaddingTop = UDim.new(0, 10)
+dictBodyPad.PaddingBottom = UDim.new(0, 10)
 dictBodyPad.Parent = dictBody
-local dictBodyLayout = Instance.new("UIListLayout")
-dictBodyLayout.Padding = UDim.new(0, 6)
+local dictBodyLayout = Instance.new("UIGridLayout")
+dictBodyLayout.CellSize = UDim2.new(0, 74, 0, 44)
+dictBodyLayout.CellPadding = UDim2.new(0, 6, 0, 6)
+dictBodyLayout.SortOrder = Enum.SortOrder.LayoutOrder
 dictBodyLayout.Parent = dictBody
 setupScroll(dictBody, dictBodyLayout)
 
@@ -2376,12 +2380,30 @@ local dictPageIndex = 1 -- 1 = 最初のページ（ひらがな案内）、2以
 local lastDictData = nil
 local function renderDictPage(pageIdx)
 	dictPageIndex = pageIdx
+	-- タブボタンの選択色を更新
+	for _, ch in ipairs(dictTabRow:GetChildren()) do
+		if ch:IsA("TextButton") then
+			local tIdx = ch:GetAttribute("TabIdx")
+			local visited = ch:GetAttribute("TabVisited")
+			if tIdx == pageIdx then
+				ch.BackgroundColor3 = Color3.fromRGB(235, 165, 50)
+			elseif tIdx == 1 then
+				ch.BackgroundColor3 = Color3.fromRGB(130, 100, 190)
+			elseif visited then
+				ch.BackgroundColor3 = Color3.fromRGB(90, 140, 210)
+			else
+				ch.BackgroundColor3 = Color3.fromRGB(170, 170, 180)
+			end
+		end
+	end
 	for _, ch in ipairs(dictBody:GetChildren()) do
 		if ch:IsA("GuiObject") then ch:Destroy() end
 	end
 	if pageIdx == 1 then
+		dictBodyLayout.Parent = nil
+		dictBody.CanvasSize = UDim2.new(0, 0, 0, 0)
 		local lbl = Instance.new("TextLabel")
-		lbl.Size = UDim2.new(1, 0, 0, 0)
+		lbl.Size = UDim2.new(1, -8, 0, 0)
 		lbl.AutomaticSize = Enum.AutomaticSize.Y
 		lbl.BackgroundTransparency = 1
 		lbl.Font = Enum.Font.SourceSansBold
@@ -2397,51 +2419,106 @@ local function renderDictPage(pageIdx)
 		lbl.Parent = dictBody
 		return
 	end
+	dictBodyLayout.Parent = dictBody
 	if not lastDictData then return end
 	local page = lastDictData.pages[pageIdx - 1]
 	if not page or not page.visited then
-		-- 未訪問エリアは白紙ページ（検索機能は設けない）
 		return
 	end
-	for idx, info in ipairs(page.items or {}) do
-		local row = Instance.new("Frame")
-		row.Size = UDim2.new(1, -12, 0, 44)
-		row.LayoutOrder = idx
-		row.BackgroundColor3 = info.created and Color3.fromRGB(230, 248, 225) or Color3.fromRGB(255, 255, 255)
-		row.BorderSizePixel = 0
-		row.Parent = dictBody
-		addCorner(row, 8)
-		local textLbl = Instance.new("TextLabel")
-		textLbl.Size = UDim2.new(0.68, -8, 1, 0)
-		textLbl.Position = UDim2.new(0, 10, 0, 0)
-		textLbl.BackgroundTransparency = 1
-		textLbl.Font = Enum.Font.SourceSansBold
-		textLbl.TextSize = 18
-		textLbl.TextXAlignment = Enum.TextXAlignment.Left
-		textLbl.TextColor3 = Color3.fromRGB(50, 35, 75)
-		local mark = info.created and "✓ " or "・ "
-		textLbl.Text = mark .. info.char .. "（" .. info.reading .. "）"
-			.. (info.bought and "［買取済］" or "")
-		textLbl.Parent = row
-		if info.created and not info.bought then
-			local buyBtn = makeButton(row, UDim2.new(0.30, -8, 0, 34), UDim2.new(0.70, 0, 0.5, -17),
-				"買取 " .. formatMoney(info.buyoutPrice or 0), Color3.fromRGB(220, 140, 40))
-			buyBtn.TextSize = 14
-			buyBtn.MouseButton1Click:Connect(function()
-				local ok, res = pcall(function()
-					return buyoutKanjiRemote:InvokeServer(info.char)
-				end)
-				if ok and res and res.message then
-					showAnnounce(res.message)
-				end
-				local ok2, d = pcall(function() return getDictRemote:InvokeServer() end)
-				if ok2 and d then
-					lastDictData = d
-					renderDictPage(dictPageIndex)
+	local searchBox = dictPanel:FindFirstChild("DictSearchBox")
+	local q = searchBox and string.gsub(searchBox.Text or "", "^%s*(.-)%s*$", "%1") or ""
+	local shown = 0
+	for _, info in ipairs(page.items or {}) do
+		if q == "" or string.find(info.char, q, 1, true) then
+			shown += 1
+			local isTarget = (lastDictData and lastDictData.targetKanji == info.char)
+			local bg = Color3.fromRGB(255, 255, 255)
+			if isTarget then
+				bg = Color3.fromRGB(255, 220, 110)
+			elseif info.bought then
+				bg = Color3.fromRGB(215, 236, 255)
+			elseif info.created then
+				bg = Color3.fromRGB(225, 246, 220)
+			end
+			local tile = Instance.new("TextButton")
+			tile.LayoutOrder = shown
+			tile.BackgroundColor3 = bg
+			tile.BorderSizePixel = 0
+			tile.AutoButtonColor = true
+			tile.Text = info.char
+			tile.Font = Enum.Font.SourceSansBold
+			tile.TextSize = 22
+			tile.TextScaled = true
+			tile.TextColor3 = Color3.fromRGB(50, 35, 75)
+			tile.Parent = dictBody
+			addCorner(tile, 8)
+			local tConstraint = Instance.new("UITextSizeConstraint")
+			tConstraint.MaxTextSize = 22
+			tConstraint.Parent = tile
+			if info.created or info.bought then
+				local badge = Instance.new("TextLabel")
+				badge.Size = UDim2.new(0, 18, 0, 14)
+				badge.Position = UDim2.new(1, -19, 0, 2)
+				badge.BackgroundTransparency = 1
+				badge.Font = Enum.Font.SourceSansBold
+				badge.TextSize = 11
+				badge.TextColor3 = info.bought and Color3.fromRGB(40, 100, 190) or Color3.fromRGB(55, 140, 65)
+				badge.Text = info.bought and "済" or "✓"
+				badge.Parent = tile
+			end
+			local ch = info.char
+			tile.MouseButton1Click:Connect(function()
+				local now = os.clock()
+				local lastChar = dictPanel:GetAttribute("LastTapChar")
+				local lastTime = dictPanel:GetAttribute("LastTapTime") or 0
+				if lastChar == ch and (now - lastTime) <= 0.45 then
+					dictPanel:SetAttribute("LastTapChar", "")
+					dictPanel:SetAttribute("LastTapTime", 0)
+					local ok = pcall(function()
+						return buyoutKanjiRemote:InvokeServer("__TARGET__", ch)
+					end)
+					if ok then
+						local ok2, d = pcall(function() return getDictRemote:InvokeServer() end)
+						if ok2 and d then
+							lastDictData = d
+							renderDictPage(dictPageIndex)
+						end
+					end
+				else
+					dictPanel:SetAttribute("LastTapChar", ch)
+					dictPanel:SetAttribute("LastTapTime", now)
 				end
 			end)
 		end
 	end
+end
+
+do
+	local sb = Instance.new("TextBox")
+	sb.Name = "DictSearchBox"
+	sb.Size = UDim2.new(1, -24, 0, 30)
+	sb.Position = UDim2.new(0, 12, 0, 102)
+	sb.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	sb.BorderSizePixel = 0
+	sb.Font = Enum.Font.SourceSans
+	sb.TextSize = 16
+	sb.PlaceholderText = "🔍 文字でさがす..."
+	sb.PlaceholderColor3 = Color3.fromRGB(145, 135, 160)
+	sb.Text = ""
+	sb.TextColor3 = Color3.fromRGB(50, 35, 75)
+	sb.TextXAlignment = Enum.TextXAlignment.Left
+	sb.ClearTextOnFocus = false
+	sb.Parent = dictPanel
+	addCorner(sb, 8)
+	local sPad = Instance.new("UIPadding")
+	sPad.PaddingLeft = UDim.new(0, 10)
+	sPad.PaddingRight = UDim.new(0, 10)
+	sPad.Parent = sb
+	sb:GetPropertyChangedSignal("Text"):Connect(function()
+		if dictPageIndex >= 2 and dictPanel.Visible then
+			renderDictPage(dictPageIndex)
+		end
+	end)
 end
 
 local function openDict()
@@ -2452,10 +2529,10 @@ local function openDict()
 	if not lastDictData then
 		lastDictData = { firstPageText = dictPanel:GetAttribute("FirstPageFallback") or "", pages = {} }
 	end
-	renderDictPage(dictPageIndex)
 	local ok, data = pcall(function() return getDictRemote:InvokeServer() end)
 	if not ok or not data then
 		warn("[文字を盗め] 辞書データの取得に失敗:", data)
+		renderDictPage(dictPageIndex)
 		return
 	end
 	lastDictData = data
@@ -2466,6 +2543,8 @@ local function openDict()
 		"はじめ", Color3.fromRGB(130, 100, 190))
 	firstTab.TextSize = 14
 	firstTab.LayoutOrder = 1
+	firstTab:SetAttribute("TabIdx", 1)
+	firstTab:SetAttribute("TabVisited", true)
 	firstTab.MouseButton1Click:Connect(function() renderDictPage(1) end)
 	local latestVisitedIdx = nil
 	for i, page in ipairs(data.pages or {}) do
@@ -2474,16 +2553,14 @@ local function openDict()
 		tabBtn.TextSize = 14
 		tabBtn.LayoutOrder = i + 1
 		local targetIdx = i + 1
+		tabBtn:SetAttribute("TabIdx", targetIdx)
+		tabBtn:SetAttribute("TabVisited", page.visited == true)
 		if page.visited then
 			latestVisitedIdx = targetIdx
 		end
 		tabBtn.MouseButton1Click:Connect(function() renderDictPage(targetIdx) end)
 	end
-	if dictPageIndex == 1 and latestVisitedIdx then
-		renderDictPage(latestVisitedIdx)
-	else
-		renderDictPage(math.min(dictPageIndex, 1 + #(data.pages or {})))
-	end
+	renderDictPage(latestVisitedIdx or 1)
 end
 
 local function toggleDict()
@@ -2495,11 +2572,10 @@ local function toggleDict()
 end
 local dictButton = makeIconButton(196, "📚", Color3.fromRGB(110, 170, 120))
 dictButton.MouseButton1Click:Connect(toggleDict)
-end)()
 
 -- 右アイコンから開く各ウインドウは、ウインドウ外タップで閉じる
-;(function() -- local上限対策: doブロックを関数化（動作は同じ）
-local warehousePanel = makePanel("📦 倉庫", false, true)
+do
+warehousePanel = makePanel("📦 倉庫", false, true)
 
 local whBaseTitle = Instance.new("TextLabel")
 whBaseTitle.Size = UDim2.new(1, -24, 0, 18)
@@ -2546,7 +2622,7 @@ whStoreTitle.Text = "📦 倉庫 0 / 12個"
 whStoreTitle.Parent = warehousePanel
 
 local whStoreBody = Instance.new("ScrollingFrame")
-whStoreBody.Size = UDim2.new(1, -24, 0.5, -86)
+whStoreBody.Size = UDim2.new(1, -24, 0.5, -66)
 whStoreBody.Position = UDim2.new(0, 12, 0.5, 16)
 whStoreBody.BackgroundColor3 = Color3.fromRGB(238, 244, 252)
 whStoreBody.BorderSizePixel = 0
@@ -2568,27 +2644,38 @@ whStoreLayout.Parent = whStoreBody
 setupScroll(whStoreBody, whStoreLayout)
 
 local whMsg = Instance.new("TextLabel")
-whMsg.Size = UDim2.new(1, -24, 0, 20)
-whMsg.Position = UDim2.new(0, 12, 1, -64)
+whMsg.Size = UDim2.new(1, -144, 0, 44)
+whMsg.Position = UDim2.new(0, 132, 0, 6)
 whMsg.BackgroundTransparency = 1
-whMsg.Font = Enum.Font.SourceSansBold
-whMsg.TextSize = 13
+whMsg.Font = Enum.Font.SourceSans
+whMsg.TextSize = 28
+whMsg.TextScaled = true
+whMsg.TextWrapped = true
 whMsg.TextXAlignment = Enum.TextXAlignment.Left
+whMsg.TextYAlignment = Enum.TextYAlignment.Center
 whMsg.TextColor3 = Color3.fromRGB(90, 55, 130)
-whMsg.Text = "1つ選ぶと移動、上下1つずつ選ぶと入れ替えできるよ"
+whMsg.Text = ""
 whMsg.Parent = warehousePanel
+local whMsgConstraint = Instance.new("UITextSizeConstraint")
+whMsgConstraint.MaxTextSize = 28
+whMsgConstraint.Parent = whMsg
 
-local whSwapBtn = makeButton(warehousePanel, UDim2.new(0.47, -6, 0, 36),
+local whSwapBtn = makeButton(warehousePanel, UDim2.new(0.32, -8, 0, 36),
 	UDim2.new(0, 12, 1, -42), "🔄 移動", Color3.fromRGB(90, 150, 220))
-whSwapBtn.TextSize = 17
-local whBestBtn = makeButton(warehousePanel, UDim2.new(0.47, -6, 0, 36),
-	UDim2.new(0.53, -6, 1, -42), "⚡ 最強", Color3.fromRGB(235, 155, 40))
-whBestBtn.TextSize = 17
+whSwapBtn.TextSize = 16
+local whBuyBtn = makeButton(warehousePanel, UDim2.new(0.32, -8, 0, 36),
+	UDim2.new(0.34, 4, 1, -42), "📜 買取", Color3.fromRGB(165, 110, 220))
+whBuyBtn.TextSize = 16
+local whBestBtn = makeButton(warehousePanel, UDim2.new(0.32, -8, 0, 36),
+	UDim2.new(0.68, -4, 1, -42), "⚡ 最強", Color3.fromRGB(235, 155, 40))
+whBestBtn.TextSize = 16
 
 local selBaseSlot = nil
 local selWhIdx = nil
 local baseButtons = {}
 local whButtons = {}
+local baseCharBySlot = {}
+local whCharByIdx = {}
 
 local function updateWhSelectionColors()
 	for slotIdx, btn in pairs(baseButtons) do
@@ -2636,6 +2723,8 @@ local function renderWarehouse()
 	selWhIdx = nil
 	baseButtons = {}
 	whButtons = {}
+	baseCharBySlot = {}
+	whCharByIdx = {}
 	for _, ch in ipairs(whBaseBody:GetChildren()) do
 		if ch:IsA("GuiObject") then ch:Destroy() end
 	end
@@ -2651,6 +2740,7 @@ local function renderWarehouse()
 			local btn = makeWhTile(whBaseBody, bCount, s.char, s.income)
 			local slotIdx = s.index
 			baseButtons[slotIdx] = btn
+			baseCharBySlot[slotIdx] = s.char
 			btn.MouseButton1Click:Connect(function()
 				selBaseSlot = (selBaseSlot == slotIdx) and nil or slotIdx
 				updateWhSelectionColors()
@@ -2667,6 +2757,7 @@ local function renderWarehouse()
 		local btn = makeWhTile(whStoreBody, idx, item.char, item.income)
 		local targetIdx = idx
 		whButtons[targetIdx] = btn
+		whCharByIdx[targetIdx] = item.char
 		btn.MouseButton1Click:Connect(function()
 			selWhIdx = (selWhIdx == targetIdx) and nil or targetIdx
 			updateWhSelectionColors()
@@ -2698,6 +2789,101 @@ whSwapBtn.MouseButton1Click:Connect(function()
 	end
 end)
 
+local buyoutConfirmModal = Instance.new("Frame")
+buyoutConfirmModal.Name = "BuyoutConfirmModal"
+buyoutConfirmModal.Size = UDim2.new(0, 340, 0, 250)
+buyoutConfirmModal.Position = UDim2.new(0.5, -170, 0.5, -125)
+buyoutConfirmModal.BackgroundColor3 = Color3.fromRGB(252, 248, 238)
+buyoutConfirmModal.BorderSizePixel = 0
+buyoutConfirmModal.Visible = false
+buyoutConfirmModal.ZIndex = 32
+buyoutConfirmModal.Parent = warehousePanel
+addCorner(buyoutConfirmModal, 14)
+local bcmStroke = Instance.new("UIStroke")
+bcmStroke.Color = Color3.fromRGB(165, 110, 220)
+bcmStroke.Thickness = 3
+bcmStroke.Parent = buyoutConfirmModal
+
+local bcmText = Instance.new("TextLabel")
+bcmText.Size = UDim2.new(1, -28, 1, -76)
+bcmText.Position = UDim2.new(0, 14, 0, 14)
+bcmText.BackgroundTransparency = 1
+bcmText.Font = Enum.Font.SourceSansBold
+bcmText.TextSize = 18
+bcmText.LineHeight = 1.25
+bcmText.TextWrapped = true
+bcmText.TextXAlignment = Enum.TextXAlignment.Center
+bcmText.TextYAlignment = Enum.TextYAlignment.Center
+bcmText.TextColor3 = Color3.fromRGB(55, 38, 80)
+bcmText.Text = ""
+bcmText.ZIndex = 33
+bcmText.Parent = buyoutConfirmModal
+
+local bcmYesBtn = makeButton(buyoutConfirmModal, UDim2.new(0.42, 0, 0, 42),
+	UDim2.new(0.06, 0, 1, -54), "はい", Color3.fromRGB(165, 110, 220))
+bcmYesBtn.TextSize = 20
+bcmYesBtn.ZIndex = 33
+local bcmNoBtn = makeButton(buyoutConfirmModal, UDim2.new(0.42, 0, 0, 42),
+	UDim2.new(0.52, 0, 1, -54), "いいえ", Color3.fromRGB(150, 150, 165))
+bcmNoBtn.TextSize = 20
+bcmNoBtn.ZIndex = 33
+
+local pendingBuyoutType = nil
+local pendingBuyoutIdx = nil
+
+bcmNoBtn.MouseButton1Click:Connect(function()
+	buyoutConfirmModal.Visible = false
+	pendingBuyoutType = nil
+	pendingBuyoutIdx = nil
+end)
+
+bcmYesBtn.MouseButton1Click:Connect(function()
+	local srcType, srcIdx = pendingBuyoutType, pendingBuyoutIdx
+	buyoutConfirmModal.Visible = false
+	pendingBuyoutType = nil
+	pendingBuyoutIdx = nil
+	if not srcType or not srcIdx then return end
+	local ok, res = pcall(function()
+		return buyoutKanjiRemote:InvokeServer("", srcType, srcIdx)
+	end)
+	whMsg.Text = (ok and res and res.message) or "通信に失敗しちゃった"
+	renderWarehouse()
+end)
+
+whBuyBtn.MouseButton1Click:Connect(function()
+	if selBaseSlot and selWhIdx then
+		whMsg.Text = "買い取りたい文字は1つだけ選んでね！"
+		return
+	end
+	local srcType, srcIdx, selChar = nil, nil, nil
+	if selBaseSlot then
+		srcType, srcIdx, selChar = "base", selBaseSlot, baseCharBySlot[selBaseSlot]
+	elseif selWhIdx then
+		srcType, srcIdx, selChar = "warehouse", selWhIdx, whCharByIdx[selWhIdx]
+	else
+		whMsg.Text = "買い取りたい文字を基地か倉庫から1つ選んでね！"
+		return
+	end
+	local price = nil
+	local okD, d = pcall(function() return getDictRemote:InvokeServer() end)
+	if okD and d and d.pages then
+		for _, page in ipairs(d.pages) do
+			for _, info in ipairs(page.items or {}) do
+				if info.char == selChar then
+					price = info.buyoutPrice
+					break
+				end
+			end
+			if price ~= nil then break end
+		end
+	end
+	local priceStr = (price ~= nil) and (formatMoney(price) .. "円") or "取得中"
+	pendingBuyoutType = srcType
+	pendingBuyoutIdx = srcIdx
+	bcmText.Text = "買取価格 " .. priceStr .. "\n\n買い取った文字は、\nひらがなエリアで同じ性能の文字を\n1つだけ作ることができるようになります。\n\n買い取りますか？"
+	buyoutConfirmModal.Visible = true
+end)
+
 whBestBtn.MouseButton1Click:Connect(function()
 	local ok, res = pcall(function()
 		return warehouseActionRemote:InvokeServer("best")
@@ -2719,6 +2905,97 @@ whButton.MouseButton1Click:Connect(function()
 		renderWarehouse()
 	end
 end)
+end
+setupDictWarehouse()
+
+-- ===== v16: オフラインボーナス受け取りモーダル（既存アセットに被らない画面中央表示）=====
+do
+	local offlineFrame = Instance.new("Frame")
+	offlineFrame.Name = "OfflineBonusModal"
+	offlineFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+	offlineFrame.Size = UDim2.new(0, 320, 0, 190)
+	offlineFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+	offlineFrame.BackgroundColor3 = Color3.fromRGB(255, 250, 235)
+	offlineFrame.BorderSizePixel = 0
+	offlineFrame.ZIndex = 30
+	offlineFrame.Visible = false
+	offlineFrame.Parent = gui
+	addCorner(offlineFrame, 16)
+	local offlineStroke = Instance.new("UIStroke")
+	offlineStroke.Color = Color3.fromRGB(220, 165, 55)
+	offlineStroke.Thickness = 3
+	offlineStroke.Parent = offlineFrame
+
+	local offlineTitle = Instance.new("TextLabel")
+	offlineTitle.Size = UDim2.new(1, -24, 0, 36)
+	offlineTitle.Position = UDim2.new(0, 12, 0, 12)
+	offlineTitle.BackgroundTransparency = 1
+	offlineTitle.Font = Enum.Font.SourceSansBold
+	offlineTitle.TextSize = 24
+	offlineTitle.TextColor3 = Color3.fromRGB(70, 45, 95)
+	offlineTitle.Text = "💰 おかえりなさい！"
+	offlineTitle.ZIndex = 31
+	offlineTitle.Parent = offlineFrame
+
+	local offlineText = Instance.new("TextLabel")
+	offlineText.Size = UDim2.new(1, -28, 0, 68)
+	offlineText.Position = UDim2.new(0, 14, 0, 52)
+	offlineText.BackgroundTransparency = 1
+	offlineText.Font = Enum.Font.SourceSansBold
+	offlineText.TextSize = 20
+	offlineText.TextWrapped = true
+	offlineText.TextColor3 = Color3.fromRGB(55, 35, 75)
+	offlineText.Text = ""
+	offlineText.ZIndex = 31
+	offlineText.Parent = offlineFrame
+
+	local offlineOkBtn = makeButton(offlineFrame, UDim2.new(0, 160, 0, 44),
+		UDim2.new(0.5, -80, 1, -56), "OK", Color3.fromRGB(80, 180, 100))
+	offlineOkBtn.TextSize = 22
+	offlineOkBtn.ZIndex = 31
+
+	local claimingOffline = false
+	local function formatElapsedJP(secs)
+		local mins = math.floor((secs or 0) / 60)
+		local hrs = math.floor(mins / 60)
+		local remMins = mins % 60
+		if hrs > 0 then
+			return remMins > 0 and (hrs .. "時間" .. remMins .. "分") or (hrs .. "時間")
+		end
+		return math.max(1, mins) .. "分"
+	end
+
+	local function refreshOfflineModal()
+		local bonus = tonumber(player:GetAttribute("PendingOfflineBonus")) or 0
+		if bonus > 0 and not claimingOffline then
+			local secs = tonumber(player:GetAttribute("PendingOfflineSecs")) or 0
+			offlineText.Text = "留守の間に\n" .. formatMoney(bonus) .. "円 稼いだよ！\n（" .. formatElapsedJP(secs) .. "）"
+			offlineOkBtn.Active = true
+			offlineOkBtn.Text = "OK"
+			offlineFrame.Visible = true
+		elseif bonus <= 0 then
+			offlineFrame.Visible = false
+		end
+	end
+
+	offlineOkBtn.MouseButton1Click:Connect(function()
+		if claimingOffline then return end
+		claimingOffline = true
+		offlineOkBtn.Active = false
+		local ok, res = pcall(function()
+			return buyoutKanjiRemote:InvokeServer("__OFFLINE_CLAIM__")
+		end)
+		offlineFrame.Visible = false
+		claimingOffline = false
+		if ok and res and res.success then
+			if playSfx then playSfx("buy") end
+			if res.message then showAnnounce(res.message) end
+		end
+	end)
+
+	player:GetAttributeChangedSignal("PendingOfflineBonus"):Connect(refreshOfflineModal)
+	task.defer(refreshOfflineModal)
+end
 
 local panelBackdrop = Instance.new("TextButton")
 panelBackdrop.Name = "PanelBackdrop"
@@ -2748,11 +3025,14 @@ panelBackdrop.Activated:Connect(function()
 	end
 end)
 syncPanelBackdrop()
-end)()
+end
 
+-- local上限200対策: 消耗品・持ち物ブロックを関数化（中身の動作は同じ）
+local ITEM_BUTTONS, itemButtons, startRadar
+local function setupItemBar()
 -- ===== 消耗品ボタン（画面の上まん中。個数つき）=====
 -- スマホ横画面でも右アイコン列・左HUDと重ならない位置に置く
-local ITEM_BUTTONS = {
+ITEM_BUTTONS = {
 	{ kind = "bell", icon = "🔔", color = Color3.fromRGB(240, 190, 60) },
 	{ kind = "flute", icon = "🎵", color = Color3.fromRGB(110, 190, 140) },
 	{ kind = "radar", icon = "📡", color = Color3.fromRGB(80, 170, 230) },
@@ -2779,7 +3059,7 @@ local ITEM_NAMES = {
 	call = "欲しい文字を呼ぶボタン", gild = "金文字チケット",
 	can = "空き缶", gum = "噛んだガム", squeeze = "スクイーズ",
 }
-local itemButtons = {}
+itemButtons = {}
 local radarFolder = nil
 local radarToken = 0
 
@@ -2831,7 +3111,7 @@ local function drawRadarMarkers(markers)
 	end
 end
 
-local function startRadar(markers, length)
+startRadar = function(markers, length)
 	radarToken = radarToken + 1
 	local token = radarToken
 	drawRadarMarkers(markers)
@@ -2857,7 +3137,7 @@ local function startRadar(markers, length)
 	end)
 end
 
-;(function() -- local上限対策: doブロックを関数化（動作は同じ）
+do
 local lastItemCounts = nil
 local bagPanel, bagTitle = makePanel("🎒")
 local bagList = Instance.new("ScrollingFrame")
@@ -3034,11 +3314,14 @@ toggleBagPanel = function()
 		end
 	end
 end
-end)()
+end
+end
+setupItemBar()
 
 
+-- local上限200対策: 呼ぶ文字パネルを関数化（中身の動作は同じ）
+local function setupCallPanel()
 -- ===== 📣 欲しい文字を呼ぶ（ガチャ伝説のボタン）=====
-;(function() -- local上限対策: 呼ぶ文字パネルを関数化（動作は同じ）
 local callPanel = makePanel("📣 欲しい文字を呼ぶ")
 local callSearch = Instance.new("TextBox")
 callSearch.Size = UDim2.new(1, -32, 0, 40)
@@ -3206,7 +3489,6 @@ callConfirm.MouseButton1Click:Connect(function()
 		callChosen = nil
 	end
 end)
-end)()
 
 itemButtons.bag = makeButton(gui, UDim2.new(0, 56, 0, 56),
 	UDim2.new(0.5, -28, 0, 8), "🎒\n0/5",
@@ -3226,6 +3508,8 @@ task.spawn(function()
 		refreshItemBar(counts)
 	end
 end)
+end
+setupCallPanel()
 
 -- ===== ウインドウと画面上ボタンの重なり回避 =====
 -- 消耗品ボタン（画面上まん中）と左上のお金・速さ表示は、
@@ -3259,7 +3543,7 @@ end
 updatePanelHudVisibility()
 
 -- ===== 本を持って逃げる時専用: 半透明全体マップ＋守り手との距離 =====
-;(function() -- local上限対策: doブロックを関数化（動作は同じ）
+local function setupMiniMap() -- local上限200対策: doブロックを関数化
 	local MAP_MIN_X, MAP_MAX_X = -120, 1920
 	local MAP_MIN_Z, MAP_MAX_Z = -480, 280
 	local MAP_SAFE_X = 10
@@ -3421,7 +3705,8 @@ updatePanelHudVisibility()
 			end
 		end
 	end)
-end)()
+end
+setupMiniMap()
 
 
 -- ===== 効果音・音楽（Roblox標準サウンドだけ使う）=====
@@ -3705,7 +3990,7 @@ task.spawn(function()
 end)
 
 -- ===== v14_asset: ポケット（常時表示クイックスロット5枠） =====
-;(function() -- local上限対策: doブロックを関数化（動作は同じ）
+local function setupPocket() -- local上限200対策: doブロックを関数化
 	local UserInputService = game:GetService("UserInputService")
 	local pocketActionRemote = remotes:WaitForChild("PocketAction")
 	local POCKET_USABLE = {
@@ -3949,10 +4234,11 @@ end)
 			usePocketSlot(idx)
 		end
 	end)
-end)()
+end
+setupPocket()
 
 -- ===== v14_asset: 闘技場 HUD（合言葉案内＋初回2段階確認＋上端HPゲージ＋タップ攻撃＋演出） =====
-;(function() -- local上限対策: doブロックを関数化（動作は同じ）
+local function setupArenaHud() -- local上限200対策: doブロックを関数化
 	local TweenService = game:GetService("TweenService")
 	local UserInputService = game:GetService("UserInputService")
 	local arenaEventRemote = remotes:WaitForChild("ArenaEvent")
@@ -4646,7 +4932,8 @@ end)()
 			end
 		end
 	end)
-end)()
+end
+setupArenaHud()
 
 -- ===== 秘密のワープロード演出（開放時の地響き＋黒→白ワープ演出）=====
 task.spawn(function()
